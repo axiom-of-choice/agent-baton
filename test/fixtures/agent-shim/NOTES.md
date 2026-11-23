@@ -127,3 +127,53 @@ Transcript placed under the `proj2` slug, run from `<T>/proj2`: exit 0, PELICAN 
 - Transcripts with tool calls, attachments or sidechains; very long sessions.
 - Two Macs using one shared folder at the same time (no concurrent writers tested).
 - A `projects/<slug>/` with several session files, or `--continue` choosing by mtime across a synced folder.
+
+## Spike 8: bucket (T7.1)
+
+Measured 2026-11-23. Everything local ran on 127.0.0.1; no Cloudflare account was touched.
+
+### 1. R2 conditional PutObject
+Supported. https://developers.cloudflare.com/r2/api/s3/api/ lists If-Match, If-Modified-Since, If-None-Match and If-Unmodified-Since as supported PutObject headers and says: "The conditional headers on `PutObject` (such as `If-Match` and `If-None-Match`) are evaluated atomically", against the committed bucket state. On a lost race: "at most one write succeeds while its object exists" and every other write "fails with `412 PreconditionFailed`".
+https://developers.cloudflare.com/r2/api/s3/conditional-operations/ (as summarised by search, not read in full): `If-None-Match: *` limits a write to keys that do not exist; a failed If-Match is error code 10031 `PreconditionFailed` (HTTP 412); If-Match uses strong comparison, so weak ETags (`W/"..."`) never match; a bucket lock can turn the 412 into a 409; a 412 from a failed If-None-Match is billed as a Class A operation.
+Not verified against real R2: If-Match on a key that does not exist (both local servers return 404 NoSuchKey, not 412), and the exact R2 response headers on a 412. T7.10 should check both.
+
+### 2. Local servers
+Both tested with raw signed PutObject (boto3, `aws4fetch`, and AWS SDK v3). Status codes, identical on both:
+
+| request | moto 5.2.6 | MinIO (RELEASE.2025-10-15T17-29-55Z) |
+|---|---|---|
+| new key, `If-None-Match: *` | 200 | 200 |
+| same key again, `If-None-Match: *` | 412 PreconditionFailed | 412 PreconditionFailed |
+| `If-Match` current ETag | 200 | 200 |
+| `If-Match` old ETag | 412 PreconditionFailed | 412 PreconditionFailed |
+| `If-Match` on missing key | 404 NoSuchKey | 404 NoSuchKey |
+
+Differences: the 412 from MinIO carries the current ETag header, moto's does not (R2 not checked). moto rejects region `auto` and bucket name `b` (use `us-east-1` and a 3+ char name); MinIO was not tested with `auto`. MinIO is a real multi-process Go server with real ETag/locking semantics, moto is a Python in-process mock.
+The official MinIO darwin-arm64 binary can no longer be downloaded: dl.min.io answers 410 Gone ("archived and no longer maintained... no longer served"), so there was no published sha256 to check. Instead MinIO was built from source with `go install github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z` (module checksums verified by the Go checksum database; binary kept in T, not checksummed against a vendor value).
+Best match for R2: MinIO (atomic conditional writes on a real object store, real MD5 ETags, `--address 127.0.0.1`), but it is no longer distributed and needs Go to build, so for T7.9 moto is the practical choice (pip install, in-process, same status codes). Pick moto for T7.9 unless a binary MinIO is already at hand.
+
+### 3. Libraries
+All measured in scratch packages outside the repo.
+
+| package | version | published | installed size | packages installed (incl. self) | npm audit |
+|---|---|---|---|---|---|
+| `@aws-sdk/client-s3` | 3.1175.0 (latest) | 2026-11-21 | 19M | 27 | 0 |
+| `@aws-sdk/client-s3` | 3.1162.0 (latest older than 2 weeks) | 2026-11-04 | 19M | 27 | 0 |
+| `aws4fetch` | 1.0.20 | 2024-08-28 | 84K | 1 | 0 |
+| `age-encryption` | 0.3.1 | 2026-08-28 | 6.0M (140K own code) | 9 (@noble/*, @scure/base) | 0 |
+
+Conditional headers through each client, against both servers:
+- `aws4fetch` (headers set by hand on `PUT`): the exact table above on both moto and MinIO, including GET and ListObjectsV2.
+- `@aws-sdk/client-s3` 3.1162.0 (`IfNoneMatch`, `IfMatch` params): the same codes on moto. On MinIO, an `IfMatch` PUT that follows a 412 on the same client hangs until `TimeoutError` (reproduced 3 of 3 runs, and the object is not written); the same sequence without the earlier 412 works. Probably a keep-alive problem after the 412; not investigated.
+- Both clients need path-style or an explicit endpoint; `aws4fetch` needs `service: "s3"` and the bucket in the path.
+
+age interop: `age` CLI v1.3.2 (not on PATH; built into T with `go install filippo.io/age/cmd/...`). Encrypted by the CLI for a recipient from `age-encryption`, decrypted in JS: OK. Encrypted in JS, decrypted by `age -d -i`: OK.
+
+Recommendations:
+- S3 client: `aws4fetch` 1.0.20. Zero dependencies, MIT, 84K versus 19M and 26 dependencies, and it behaves the same on both servers. Its API is just signed `fetch`, so T7.4 must build the URLs, parse ListObjectsV2 XML (needs a small parser or regex; not tested) and map 412 to `PreconditionFailed` itself. If Isaac prefers the SDK, pin 3.1162.0 (3.1175.0 is under two weeks old).
+- age: `age-encryption` 0.3.1. Audit clean, older than two weeks, interoperates with the Go CLI in both directions.
+
+### Not measured
+- Real R2 (T7.10), including large-object ETags (multipart ETags are not MD5) and 412 headers.
+- `aws4fetch` ListObjectsV2 pagination and XML parsing.
+- Streaming or large bodies; transcripts were not used, only 1-byte bodies.
