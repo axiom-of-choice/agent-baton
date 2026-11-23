@@ -86,19 +86,22 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
   const errors: string[] = [];
   const drift: string[] = [];
   let missing: string[] = [];
-  const ids = await listIdentities(runner);
-  if ("error" in ids) {
-    errors.push(ids.error);
-  } else {
-    const dropped = dropMissingIdentities(plan, ids.names);
-    missing = dropped.missing;
-    for (const i of missing) {
-      lines.push(`[missing] identity ${i}: run "agent-shim identity add ${i}" then "agent-shim run @${i}" and /login`);
+  // No shim ops means no client has a subscription account: agent-shim has nothing to do, so don't call it.
+  if (plan.shim.length > 0) {
+    const ids = await listIdentities(runner);
+    if ("error" in ids) {
+      errors.push(ids.error);
+    } else {
+      const dropped = dropMissingIdentities(plan, ids.names);
+      missing = dropped.missing;
+      for (const i of missing) {
+        lines.push(`[missing] identity ${i}: run "agent-shim identity add ${i}" then "agent-shim run @${i}" and /login`);
+      }
+      const shim = await syncShim(dropped.ops, runner, { check });
+      for (const a of shim.applied) lines.push(`[shim] ${a}`);
+      drift.push(...shim.drift);
+      errors.push(...shim.errors);
     }
-    const shim = await syncShim(dropped.ops, runner, { check });
-    for (const a of shim.applied) lines.push(`[shim] ${a}`);
-    drift.push(...shim.drift);
-    errors.push(...shim.errors);
   }
   for (const d of drift) lines.push(`[drift] ${d}`);
   for (const e of errors) lines.push(`[error] ${e}`);

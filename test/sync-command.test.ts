@@ -95,6 +95,23 @@ describe("missing identities (T2.6)", () => {
   });
 });
 
+describe("no subscription accounts", () => {
+  it("sync skips agent-shim entirely when only profile accounts exist", async () => {
+    const home = makeHome({});
+    fs.mkdirSync(path.join(home, "src", "clients"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, "src", "clients", "api.yaml"),
+      `client: api\ndirs:\n  - ~/api\naccounts:\n  - profile: ~/api-profile\n`,
+    );
+    const runner = fakeRunner({ "identity list --json": { code: 127, stdout: "", stderr: "spawn agent-shim ENOENT" } });
+    const out = await runCommand({ mode: "sync", configPath: path.join(home, "config.yaml"), home, makeRunner: () => runner });
+
+    expect(out.lines.some((l) => l.startsWith("[error]"))).toBe(false);
+    expect(runner.calls).toEqual([]);
+    expect(out.exitCode).toBe(0);
+  });
+});
+
 describe("sync and check", () => {
   it("sync writes instruction files and symlinks, and reports them as created", async () => {
     const home = makeHome({
