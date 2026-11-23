@@ -179,6 +179,26 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
   add("sync", "upload and download session transcripts", true);
   add("status", "show mode, roots and counts", false);
   sessions
+    .command("switch")
+    .description("list a session's branches, or choose which one claude continues")
+    .argument("<session-id>", "session id (the transcript file name without .jsonl)")
+    .option("--to <n>", "make branch <n> the one claude continues", (v) => Number(v))
+    .option("--root <profile>", "profile folder to look in, when the id exists in more than one")
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .action(async (sessionId: string, opts: { config?: string; to?: number; root?: string }) => {
+      const out = await runSessions({
+        sub: "switch",
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        sessionId,
+        to: opts.to,
+        root: opts.root,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  sessions
     .command("syncthing-setup")
     .description("move each profile's projects folder into the Syncthing folder and leave a symlink")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")

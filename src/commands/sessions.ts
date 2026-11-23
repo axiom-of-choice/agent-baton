@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { branchesOf, switchBranch } from "../sessions/merge.js";
 import { generateKey } from "../sessions/crypto.js";
 import { deviceName } from "../device.js";
 import { type Root, scan, syncRoots } from "../sessions/engine.js";
@@ -17,13 +18,16 @@ export type StoreOptions = {
 };
 
 export type SessionsRequest = {
-  sub: "init" | "sync" | "status" | "syncthing-setup";
+  sub: "init" | "sync" | "status" | "syncthing-setup" | "switch";
   home: string;
   env: NodeJS.ProcessEnv;
   configPath?: string;
   dryRun?: boolean;
   quiet?: boolean;
   switch?: boolean;
+  sessionId?: string;
+  to?: number;
+  root?: string;
   makeStore?: (o: StoreOptions) => Store;
   now?: () => Date;
 };
@@ -117,6 +121,66 @@ function partialFailure(error: string, done: string[], notDone: string[], firstM
   return { lines, exitCode: 1 };
 }
 
+const hhmm = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const oneLine = (text: string, max: number): string => text.replace(/\s/g, " ").slice(0, max);
+
+function switchSession(roots: LocalRoot[], id: string, to: number | undefined, only: string | undefined): SessionsResult {
+  const found: { profile: string; abs: string }[] = [];
+  for (const r of roots) {
+    if (only !== undefined && r.profile !== only) continue;
+    for (const rel of scan(r.dir)) {
+      if (path.posix.basename(rel) === `${id}.jsonl`) found.push({ profile: r.profile, abs: path.join(r.dir, rel) });
+    }
+  }
+  if (found.length === 0) return fail(`no transcript ${id}.jsonl found${only ? ` in root ${only}` : ""}`);
+  if (found.length > 1) {
+    const profiles = new Set(found.map((f) => f.profile));
+    const lines = [`${id}.jsonl found ${found.length} times:`, ...found.map((f) => `  ${f.profile}: ${f.abs}`)];
+    lines.push(profiles.size > 1 ? "pass --root <profile> to pick one" : "pick one by hand; the same session id is in two project folders");
+    return { lines, exitCode: 1 };
+  }
+  const file = found[0]!.abs;
+  const bytes = new Uint8Array(fs.readFileSync(file));
+  const { branches } = branchesOf(bytes);
+  if (branches.length < 2) return { lines: [`${id} has one branch`], exitCode: 0 };
+  if (to === undefined) {
+    const lines = branches.map((b, i) => {
+      const last = i === branches.length - 1 ? "  <- claude continues this one" : "";
+      return `  ${i + 1}) ${hhmm(b.lastTimestamp)}  "${oneLine(b.firstUserText, 40)}"  (${b.lineCount} lines)${last}`;
+    });
+    return { lines, exitCode: 0 };
+  }
+  if (!Number.isInteger(to) || to < 1 || to > branches.length) {
+    return fail(`--to ${to} is out of range; ${id} has ${branches.length} branches`);
+  }
+  const out = switchBranch(bytes, branches[to - 1]!.rootUuid);
+  const mode = fs.statSync(file).mode & 0o777;
+  const tmp = `${file}.baton-tmp-${process.pid}`;
+  fs.writeFileSync(tmp, out, { mode });
+  fs.chmodSync(tmp, mode);
+  fs.renameSync(tmp, file);
+  return { lines: [`continuing branch ${to}; run baton sessions sync to share it`], exitCode: 0 };
+}
+
+function branchedCount(roots: LocalRoot[]): number {
+  let n = 0;
+  for (const r of roots) {
+    for (const rel of scan(r.dir)) {
+      if (!rel.endsWith(".jsonl")) continue;
+      try {
+        if (branchesOf(new Uint8Array(fs.readFileSync(path.join(r.dir, rel)))).branches.length > 1) n++;
+      } catch {
+        // unreadable file: not counted
+      }
+    }
+  }
+  return n;
+}
+
 function readKey(file: string): string {
   const mode = fs.statSync(file).mode & 0o777;
   if (mode !== 0o600) throw new Error(`${file} must have permissions 600, found ${mode.toString(8)}`);
@@ -157,10 +221,13 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
     return out;
   }
 
+  if (req.sub === "switch") return switchSession(roots, req.sessionId ?? "", req.to, req.root);
+
   if (req.sub === "status") {
     const lines = [`mode: ${mode}`];
     if (roots.length === 0) lines.push("roots: none");
     for (const r of roots) lines.push(`root: ${r.profile} ${r.dir} (${scan(r.dir).length} local files)`);
+    lines.push(`sessions with branches: ${branchedCount(roots)}`);
     if (mode === "bucket") {
       let synced = 0;
       let last = "never";
@@ -234,18 +301,23 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
   }
 
   const lines: string[] = [];
-  const counts = { upload: 0, download: 0, conflict: 0, same: 0 };
+  const counts = { upload: 0, download: 0, merged: 0, conflict: 0, same: 0 };
   for (const a of actions) {
     counts[a.kind]++;
     if (a.kind === "same") continue;
     if (a.kind === "conflict") lines.push(`[conflict] ${a.rel} -> ${a.savedAs}`);
-    else if (!req.quiet) lines.push(`[${a.kind}] ${a.rel}`);
+    else if (a.kind === "merged") {
+      const id = path.posix.basename(a.rel).replace(/\.jsonl$/, "");
+      lines.push(
+        `[merged] ${a.rel}: ${a.branches} branches; continuing the one from ${hhmm(a.continuing.lastTimestamp)} ("${oneLine(a.continuing.firstUserText, 40)}"); baton sessions switch ${id} for another`,
+      );
+    } else if (!req.quiet) lines.push(`[${a.kind}] ${a.rel}`);
   }
   if (!req.quiet) {
-    const changed = counts.upload + counts.download + counts.conflict > 0;
+    const changed = counts.upload + counts.download + counts.merged + counts.conflict > 0;
     lines.push(
       changed
-        ? `${req.dryRun ? "dry run: " : ""}${counts.upload} uploaded, ${counts.download} downloaded, ${counts.conflict} conflicts, ${counts.same} unchanged`
+        ? `${req.dryRun ? "dry run: " : ""}${counts.upload} uploaded, ${counts.download} downloaded, ${counts.merged} merged, ${counts.conflict} conflicts, ${counts.same} unchanged`
         : `up to date (${counts.same} unchanged)`,
     );
   }

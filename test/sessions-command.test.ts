@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runSessions, type SessionsRequest } from "../src/commands/sessions.js";
+import { mergeTranscripts } from "../src/sessions/merge.js";
 import { memoryStore, type Store } from "../src/sessions/store.js";
 
 let home: string, state: string, cfg: string;
@@ -131,7 +132,7 @@ describe("sync", () => {
       "[upload] .claude-gcp/p2/b.jsonl",
       "[upload] .claude/p1/a.jsonl",
     ]);
-    expect(r.lines.at(-1)).toBe("2 uploaded, 0 downloaded, 0 conflicts, 0 unchanged");
+    expect(r.lines.at(-1)).toBe("2 uploaded, 0 downloaded, 0 merged, 0 conflicts, 0 unchanged");
     expect((await store.list("")).length).toBeGreaterThan(0);
     expect(existsSync(path.join(state, "sessions-state.json"))).toBe(true);
   });
@@ -143,7 +144,7 @@ describe("sync", () => {
     put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
     const store = memoryStore();
     const dry = await run("sync", { dryRun: true }, store);
-    expect(dry.lines).toEqual(["[upload] .claude/p1/a.jsonl", "dry run: 1 uploaded, 0 downloaded, 0 conflicts, 0 unchanged"]);
+    expect(dry.lines).toEqual(["[upload] .claude/p1/a.jsonl", "dry run: 1 uploaded, 0 downloaded, 0 merged, 0 conflicts, 0 unchanged"]);
     expect(await store.list("")).toEqual([]);
     expect(existsSync(path.join(state, "sessions-state.json"))).toBe(false);
     expect((await run("sync", { quiet: true }, store)).lines).toEqual([]);
@@ -153,16 +154,16 @@ describe("sync", () => {
     writeConfig(bucketYaml());
     writeCreds();
     await run("init");
-    const file = path.join(home, ".claude", "projects", "p1", "a.jsonl");
+    const file = path.join(home, ".claude", "projects", "p1", "memory", "a.md");
     put(file, "base\n");
     const store = memoryStore();
     await run("sync", {}, store);
     // another device uploads a diverging version through a second home state
     const state2 = path.join(home, "state-b");
-    const other = path.join(home, "b-claude", "projects", "p1", "a.jsonl");
-    put(other, "base\nremote\n");
+    const other = path.join(home, "b-claude", "projects", "p1", "memory", "a.md");
+    put(other, "base\n");
     const { syncRoots } = await import("../src/sessions/engine.js");
-    await syncRoots({
+    const sync2 = () => syncRoots({
       roots: [{ profile: ".claude", dir: path.join(home, "b-claude", "projects") }],
       store,
       key: readFileSync(path.join(home, "sessions.key"), "utf8").trim(),
@@ -171,11 +172,14 @@ describe("sync", () => {
       dryRun: false,
       nowIso: "2026-11-23T15:50:00.000Z",
     });
+    await sync2();
+    put(other, "base\nremote\n");
+    await sync2();
     put(file, "base\nlocal\n");
     const r = await run("sync", { quiet: true }, store);
     expect(r.exitCode).toBe(0);
     expect(r.lines).toHaveLength(1);
-    expect(r.lines[0]).toMatch(/^\[conflict\] \.claude\/p1\/a\.jsonl -> /);
+    expect(r.lines[0]).toMatch(/^\[conflict\] \.claude\/p1\/memory\/a\.md -> /);
   });
 
   it("says up to date when nothing moved, and --quiet still prints nothing", async () => {
@@ -227,6 +231,7 @@ describe("status", () => {
     expect(r.lines).toEqual([
       "mode: bucket",
       `root: .claude ${path.join(home, ".claude", "projects")} (1 local files)`,
+      "sessions with branches: 0",
       "in manifest: 0",
       "last sync: never",
     ]);
@@ -243,7 +248,7 @@ describe("status", () => {
     writeCreds();
     await run("init");
     const r = await run("status");
-    expect(r.lines).toEqual(["mode: bucket", "roots: none", "in manifest: 0", "last sync: never"]);
+    expect(r.lines).toEqual(["mode: bucket", "roots: none", "sessions with branches: 0", "in manifest: 0", "last sync: never"]);
     expect(existsSync(path.join(gcp, "projects"))).toBe(false);
     await run("sync", { dryRun: true });
     expect(existsSync(path.join(gcp, "projects"))).toBe(false);
@@ -332,5 +337,89 @@ describe("syncthing-setup", () => {
     expect(existsSync(path.join(state, "sessions-state.json"))).toBe(false);
     expect(existsSync(path.join(state, "sessions-state.json.bak"))).toBe(true);
     expect(lstatSync(path.join(home, ".claude", "projects")).isSymbolicLink()).toBe(true);
+  });
+});
+
+describe("branches", () => {
+  const fx = (n: string) => readFileSync(path.join(__dirname, "fixtures", "transcripts", n));
+  const ID = "sess-1";
+  const file = (profile = ".claude") => path.join(home, profile, "projects", "p1", `${ID}.jsonl`);
+  const setup = async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+  };
+  const branchFile = () => {
+    const merged = mergeTranscripts(new Uint8Array(fx("diverged-a.jsonl")), new Uint8Array(fx("diverged-b.jsonl")));
+    return merged.merged;
+  };
+
+  it("sync prints a [merged] line and counts the merge; --quiet keeps it", async () => {
+    await setup();
+    const store = memoryStore();
+    put(file(), fx("diverged-a.jsonl").toString());
+    await run("sync", {}, store);
+    // the other Mac uploads the diverged copy
+    const { syncRoots } = await import("../src/sessions/engine.js");
+    const remote = path.join(home, "b-claude", "projects");
+    put(path.join(remote, "p1", `${ID}.jsonl`), fx("diverged-b.jsonl").toString());
+    await syncRoots({
+      roots: [{ profile: ".claude", dir: remote }],
+      store,
+      key: readFileSync(path.join(home, "sessions.key"), "utf8").trim(),
+      device: "mac-b",
+      stateFile: path.join(home, "state-b", "sessions-state.json"),
+      dryRun: false,
+      nowIso: "2026-11-23T15:50:00.000Z",
+    });
+    const r = await run("sync", { quiet: true }, store);
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0]).toMatch(
+      /^\[merged\] \.claude\/p1\/sess-1\.jsonl: 2 branches; continuing the one from \d\d:\d\d \(".{0,40}"\); baton sessions switch sess-1 for another$/,
+    );
+    expect((await run("status")).lines).toContain("sessions with branches: 1");
+  });
+
+  it("lists branches, marks the last, and switches with --to", async () => {
+    await setup();
+    put(file(), Buffer.from(branchFile()).toString());
+    const list = await run("switch", { sessionId: ID });
+    expect(list.exitCode).toBe(0);
+    expect(list.lines).toHaveLength(2);
+    expect(list.lines[0]).toMatch(/^  1\) \d\d:\d\d  ".*"  \(\d+ lines\)$/);
+    expect(list.lines[1]).toMatch(/^  2\) .*  <- claude continues this one$/);
+    const before = readFileSync(file());
+    const to1 = await run("switch", { sessionId: ID, to: 1 });
+    expect(to1).toEqual({ lines: ["continuing branch 1; run baton sessions sync to share it"], exitCode: 0 });
+    const after = readFileSync(file());
+    expect(after.equals(before)).toBe(false);
+    expect([...after.toString().split("\n")].sort()).toEqual([...before.toString().split("\n")].sort());
+    // branch 1 is now last
+    const again = (await run("switch", { sessionId: ID })).lines;
+    const text = (l: string) => /"(.*?)"/.exec(l)?.[1];
+    expect(text(again[1]!)).toBe(text(list.lines[0]!));
+    expect(again[1]).toMatch(/<- claude continues this one$/);
+    expect(statSync(file()).mode & 0o777).toBe(statSync(path.join(home, "sessions.key")).mode & 0o777 ? 0o644 : 0o644);
+  });
+
+  it("rejects --to out of range and says one branch when there is no fork", async () => {
+    await setup();
+    put(file(), Buffer.from(branchFile()).toString());
+    expect((await run("switch", { sessionId: ID, to: 3 })).exitCode).toBe(1);
+    expect((await run("switch", { sessionId: ID, to: 0 })).exitCode).toBe(1);
+    put(path.join(home, ".claude", "projects", "p1", "plain.jsonl"), fx("two-turns.jsonl").toString());
+    expect(await run("switch", { sessionId: "plain" })).toEqual({ lines: ["plain has one branch"], exitCode: 0 });
+  });
+
+  it("fails on unknown id, and on an id in two roots unless --root", async () => {
+    const gcp = path.join(home, ".claude-gcp");
+    writeConfig(bucketYaml(), [{ accounts: [{ kind: "profile", configDir: gcp }] }]);
+    expect((await run("switch", { sessionId: ID })).exitCode).toBe(1);
+    put(file(), Buffer.from(branchFile()).toString());
+    put(file(".claude-gcp"), Buffer.from(branchFile()).toString());
+    const amb = await run("switch", { sessionId: ID });
+    expect(amb.exitCode).toBe(1);
+    expect(amb.lines.at(-1)).toMatch(/--root <profile>/);
+    expect((await run("switch", { sessionId: ID, root: ".claude-gcp" })).exitCode).toBe(0);
   });
 });
