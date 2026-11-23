@@ -71,6 +71,20 @@ describe("compile", () => {
     expect(json[0].accounts).toEqual([{ kind: "profile", configDir: "/h/.claude-gcp" }]);
   });
 
+  it("profile budget is copied to the resolved account", () => {
+    const plan = compile(
+      input([{ ...minimal, accounts: [{ profile: "~/.claude-gcp", budget: { dailyUsd: 20, monthlyUsd: 200 } }] }]),
+    );
+    expect(plan.clients[0]?.accounts).toEqual([
+      { kind: "profile", configDir: "/h/.claude-gcp", budget: { dailyUsd: 20, monthlyUsd: 200 } },
+    ]);
+  });
+
+  it("profile without budget has no budget key", () => {
+    const plan = compile(input([{ ...minimal, accounts: [{ profile: "~/.claude-gcp" }] }]));
+    expect(plan.clients[0]?.accounts[0]).not.toHaveProperty("budget");
+  });
+
   it("compact sets compactAt", () => {
     const plan = compile(input([{ ...minimal, compact: 80 }]));
     expect(plan.shim.find((s) => s.kind === "pool")).toMatchObject({ compactAt: 80 });

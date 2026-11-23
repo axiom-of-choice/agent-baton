@@ -10,7 +10,13 @@ export const ConfigSchema = z.object({
 
 const Account = z.union([
   z.object({ subscription: z.string().min(1) }).strict(),
-  z.object({ profile: z.string().min(1) }).strict(),
+  z.object({
+    profile: z.string().min(1),
+    budget: z.object({
+      dailyUsd: z.number().positive(),
+      monthlyUsd: z.number().positive().optional(),
+    }).strict().optional(),
+  }).strict(),
 ]);
 
 export const ClientSchema = z.object({

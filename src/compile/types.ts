@@ -12,7 +12,7 @@ export type ShimOp =
 
 export type ResolvedAccount =
   | { kind: "subscription"; identity: string }
-  | { kind: "profile"; configDir: string };
+  | { kind: "profile"; configDir: string; budget?: { dailyUsd: number; monthlyUsd?: number } };
 
 export type ResolvedClient = {
   client: string;

@@ -58,7 +58,11 @@ export function compile(input: ValidateInput): Plan {
     const accounts: ResolvedAccount[] = c.accounts.map((a) =>
       "subscription" in a
         ? { kind: "subscription", identity: a.subscription }
-        : { kind: "profile", configDir: resolvePath(a.profile, ctx) },
+        : {
+            kind: "profile",
+            configDir: resolvePath(a.profile, ctx),
+            ...(a.budget ? { budget: a.budget } : {}),
+          },
     );
     const identities = accounts.flatMap((a) => (a.kind === "subscription" ? [a.identity] : []));
     let pool: string | undefined;

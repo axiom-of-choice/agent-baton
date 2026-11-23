@@ -52,6 +52,28 @@ describe("ClientSchema", () => {
       ClientSchema.parse({ client: "alpha", dirs: ["~/alpha"], accounts: [{ subscription: "alpha" }], extra: 1 }),
     ).toThrow();
   });
+
+  describe("profile budget", () => {
+    const withAccount = (account: unknown) =>
+      ClientSchema.parse({ client: "alpha", dirs: ["~/alpha"], accounts: [account] });
+
+    it("parses a profile with daily and monthly budget", () => {
+      const c = withAccount({ profile: "~/.claude-gcp", budget: { dailyUsd: 20, monthlyUsd: 200 } });
+      expect(c.accounts[0]).toEqual({ profile: "~/.claude-gcp", budget: { dailyUsd: 20, monthlyUsd: 200 } });
+    });
+
+    it("rejects dailyUsd of zero", () => {
+      expect(() => withAccount({ profile: "~/.claude-gcp", budget: { dailyUsd: 0 } })).toThrow();
+    });
+
+    it("rejects a budget with only monthlyUsd", () => {
+      expect(() => withAccount({ profile: "~/.claude-gcp", budget: { monthlyUsd: 200 } })).toThrow();
+    });
+
+    it("rejects a budget on a subscription account", () => {
+      expect(() => withAccount({ subscription: "alpha", budget: { dailyUsd: 20 } })).toThrow();
+    });
+  });
 });
 
 describe("ConfigSchema", () => {
