@@ -1,4 +1,3 @@
 {"hooks":{
-  "StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":"node \"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-write.mjs\"","timeout":10}]}],
-  "SessionStart":[{"hooks":[{"type":"command","command":"node \"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-read.mjs\"","timeout":10}]}]
+  "SessionStart":[{"hooks":[{"type":"command","command":"baton handoff read","timeout":10}]}]
 }}

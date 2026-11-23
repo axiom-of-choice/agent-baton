@@ -1,164 +1,227 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { renderNote } from "../plugin/baton/scripts/lib.mjs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { renderStopped } from "../src/handoff/render.js";
+import { projectDirName } from "../src/handoff/transcripts.js";
+import { fakeRunner, type Runner } from "../src/shim/runner.js";
 
-const writeScript = fileURLToPath(
-  new URL("../plugin/baton/scripts/handoff-write.mjs", import.meta.url),
-);
-const readScript = fileURLToPath(
-  new URL("../plugin/baton/scripts/handoff-read.mjs", import.meta.url),
-);
-const stopFailure = readFileSync(
-  new URL("./fixtures/hooks/stopfailure.json", import.meta.url),
-  "utf8",
-);
-const sessionStart = readFileSync(
-  new URL("./fixtures/hooks/sessionstart.json", import.meta.url),
-  "utf8",
-);
-const STOP_SESSION_ID = "008d412d-b155-41f4-980e-3f70d0136618";
+const fx = (n: string) => readFileSync(new URL(`./fixtures/transcripts/${n}`, import.meta.url), "utf8");
+const stoppedFx = fx("stopped.jsonl");
+const twoTurnsFx = fx("two-turns.jsonl");
+const NOW = Date.parse("2026-11-23T17:00:00.000Z");
+const SELF_ID = "22222222-2222-4222-8222-222222222222";
+const STOPPED_AT = "2026-11-23T16:52:28.261Z";
+const STOPPED_MSG = "API Error: Request rejected (429) · fake limit";
 
 let tmp: string;
+let out: string;
+let err: string;
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "baton-hooks-"));
+  out = "";
+  err = "";
+  vi.spyOn(process.stdout, "write").mockImplementation((s) => ((out += String(s)), true));
+  vi.spyOn(process.stderr, "write").mockImplementation((s) => ((err += String(s)), true));
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   rmSync(tmp, { recursive: true, force: true });
 });
 
-function run(script: string, input: string, extraEnv: Record<string, string> = {}) {
-  const base: Record<string, string> = { ...(process.env as Record<string, string>) };
-  delete base.CLAUDE_CONFIG_DIR;
-  delete base.AGENT_SHIM_IDENTITY;
-  return spawnSync("node", [script], {
-    input,
-    encoding: "utf8",
-    env: { ...base, BATON_STATE_DIR: tmp, ...extraEnv },
-  });
+async function baton(
+  sub: "read",
+  input: string,
+  env: Record<string, string> = {},
+  makeRunner: (bin: string) => Runner = () => fakeRunner({}),
+) {
+  out = "";
+  err = "";
+  await buildProgram({
+    cwd: tmp,
+    home: tmp,
+    env: { BATON_STATE_DIR: tmp, BATON_CONFIG: join(tmp, "config.yaml"), ...env },
+    stdin: async () => input,
+    makeRunner,
+  }).parseAsync(["node", "baton", "handoff", sub]);
 }
 
-function handoffFile(name: string) {
-  return join(tmp, "handoff", name);
-}
-
-describe("handoff-write.mjs", () => {
-  it("writes a note on rate_limit", () => {
-    const result = run(writeScript, stopFailure, { CLAUDE_CONFIG_DIR: "/tmp/cfg" });
-
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toBe("");
-    const note = JSON.parse(readFileSync(handoffFile(`${STOP_SESSION_ID}.json`), "utf8"));
-    expect(note).toMatchObject({
-      sessionId: STOP_SESSION_ID,
-      cwd: "/tmp/exp",
-      transcriptPath: `/tmp/cfg/projects/-tmp-exp/${STOP_SESSION_ID}.jsonl`,
-      error: "rate_limit",
-      configDir: "/tmp/cfg",
-      identity: null,
-    });
-    expect(Number.isNaN(Date.parse(note.at))).toBe(false);
+describe("renderStopped", () => {
+  it("is empty when nothing stopped", () => {
+    expect(renderStopped([])).toBe("");
   });
 
-  it("writes nothing for other errors", () => {
-    const payload = { ...JSON.parse(stopFailure), error: "server_error" };
-    const result = run(writeScript, JSON.stringify(payload));
-
-    expect(result.status).toBe(0);
-    expect(existsSync(join(tmp, "handoff"))).toBe(false);
-  });
-
-  it("exits 0 and reports on invalid JSON", () => {
-    const result = run(writeScript, "not json");
-
-    expect(result.status).toBe(0);
-    expect(result.stderr).toContain("baton handoff-write");
-    expect(existsSync(join(tmp, "handoff"))).toBe(false);
-  });
-
-  it("exits 0 and reports when the state dir cannot be created", () => {
-    const blocker = join(tmp, "blocker");
-    writeFileSync(blocker, "a file, not a folder");
-    const result = run(writeScript, stopFailure, { BATON_STATE_DIR: blocker });
-
-    expect(result.status).toBe(0);
-    expect(result.stderr).toContain("baton handoff-write");
+  it("renders the exact text for two sessions", () => {
+    const text = renderStopped([
+      { sessionId: "a", transcriptPath: "/c1/projects/p/a.jsonl", configDir: "/c1", at: "2026-11-23T16:52:28.261Z", lastMessage: "m1" },
+      { sessionId: "b", transcriptPath: "/c2/projects/p/b.jsonl", configDir: "/c2", at: "2026-11-23T15:00:00.000Z", lastMessage: "m2" },
+    ]);
+    expect(text).toBe(
+      "baton handoff: 2 earlier session(s) in this folder stopped on a usage limit.\n" +
+        "- 2026-11-23T16:52:28.261Z on /c1: m1\n" +
+        "  transcript: /c1/projects/p/a.jsonl\n" +
+        "- 2026-11-23T15:00:00.000Z on /c2: m2\n" +
+        "  transcript: /c2/projects/p/b.jsonl\n" +
+        "Read a transcript if you need its context before continuing.",
+    );
   });
 });
 
-describe("handoff-read.mjs", () => {
-  it("prints the pending note once and marks it consumed", () => {
-    expect(run(writeScript, stopFailure, { CLAUDE_CONFIG_DIR: "/tmp/cfg" }).status).toBe(0);
-    const saved = JSON.parse(readFileSync(handoffFile(`${STOP_SESSION_ID}.json`), "utf8"));
-    const expected = renderNote(saved);
+describe("baton handoff read", () => {
+  let root: string;
+  let proj: string;
+  let cfgA: string;
+  let cfgB: string;
+  let state: string;
 
-    const first = run(readScript, sessionStart);
-    expect(first.status).toBe(0);
-    expect(first.stdout).toBe(`${expected}\n`);
-    expect(first.stdout).toContain(`/tmp/cfg/projects/-tmp-exp/${STOP_SESSION_ID}.jsonl`);
-    const after = JSON.parse(readFileSync(handoffFile(`${STOP_SESSION_ID}.json`), "utf8"));
-    expect(after.consumed).toBe(true);
+  const payload = (cwd: string, sessionId = SELF_ID) =>
+    JSON.stringify({ session_id: sessionId, cwd, hook_event_name: "SessionStart", source: "startup" });
 
-    const second = run(readScript, sessionStart);
-    expect(second.status).toBe(0);
-    expect(second.stdout).toBe("");
+  function writeClients(accounts: unknown[], dirs: string[] = [proj]) {
+    writeFileSync(
+      join(state, "clients.json"),
+      JSON.stringify([{ client: "acme", dirs, accounts, agents: ["claude"] }]),
+    );
+  }
+
+  function transcript(configDir: string, id: string, content: string): string {
+    const dir = join(configDir, "projects", projectDirName(proj));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${id}.jsonl`);
+    writeFileSync(file, content);
+    utimesSync(file, NOW / 1000, NOW / 1000);
+    return file;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    root = realpathSync(tmp);
+    proj = join(root, "proj");
+    cfgA = join(root, "cfgA");
+    cfgB = join(root, "cfgB");
+    state = join(root, "state");
+    mkdirSync(proj);
+    mkdirSync(state);
+    writeFileSync(join(tmp, "config.yaml"), `source: ${root}\nclientsDir: clients\nstateDir: ${state}\n`);
   });
 
-  it("ignores notes from other folders", () => {
-    const note = {
-      sessionId: "22222222-2222-4222-8222-222222222222",
-      cwd: "/tmp/other",
-      transcriptPath: "/tmp/cfg/projects/-tmp-other/t.jsonl",
-      error: "rate_limit",
-      lastMessage: "API Error",
-      configDir: null,
-      identity: "acct-2",
-      at: new Date().toISOString(),
-    };
-    const dir = join(tmp, "handoff");
-    mkdirSync(dir);
-    writeFileSync(join(dir, `${note.sessionId}.json`), JSON.stringify(note));
+  it("prints the notice for a stopped session in a profile folder", async () => {
+    writeClients([{ kind: "profile", configDir: cfgA }]);
+    const file = transcript(cfgA, "stopped", stoppedFx);
 
-    const result = run(readScript, sessionStart);
+    await baton("read", payload(proj));
 
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe("");
-    const after = JSON.parse(readFileSync(join(dir, `${note.sessionId}.json`), "utf8"));
-    expect(after.consumed).toBeUndefined();
+    expect(out).toBe(
+      `baton handoff: 1 earlier session(s) in this folder stopped on a usage limit.\n` +
+        `- ${STOPPED_AT} on ${cfgA}: ${STOPPED_MSG}\n` +
+        `  transcript: ${file}\n` +
+        "Read a transcript if you need its context before continuing.\n",
+    );
+    expect(err).toBe("");
   });
 
-  it("skips unreadable note files and still prints a valid one", () => {
-    const dir = join(tmp, "handoff");
-    mkdirSync(dir);
-    writeFileSync(join(dir, "corrupt.json"), "{not json");
-    const note = {
-      sessionId: STOP_SESSION_ID,
-      cwd: "/tmp/exp",
-      transcriptPath: "/tmp/t.jsonl",
-      error: "rate_limit",
-      lastMessage: "API Error",
-      configDir: null,
-      identity: null,
-      at: new Date().toISOString(),
-    };
-    writeFileSync(join(dir, `${STOP_SESSION_ID}.json`), JSON.stringify(note));
+  it("reads subscription transcripts from the identity directory", async () => {
+    const identDir = join(root, "ident-i1");
+    writeClients([{ kind: "subscription", identity: "i1" }]);
+    transcript(identDir, "stopped", stoppedFx);
+    const runner = fakeRunner({
+      "identity list --json": {
+        code: 0,
+        stdout: JSON.stringify([{ name: "i1", directory: identDir }]),
+        stderr: "",
+      },
+    });
 
-    const result = run(readScript, sessionStart);
+    await baton("read", payload(proj), {}, () => runner);
 
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe(`${renderNote(note)}\n`);
+    expect(runner.calls).toEqual([["identity", "list", "--json"]]);
+    expect(out).toContain(`on ${identDir}: ${STOPPED_MSG}`);
   });
 
-  it("exits 0 with no output when there is no state dir", () => {
-    const result = run(readScript, sessionStart);
+  it("keeps profile sessions when identity list fails", async () => {
+    writeClients([
+      { kind: "profile", configDir: cfgA },
+      { kind: "subscription", identity: "i1" },
+    ]);
+    transcript(cfgA, "stopped", stoppedFx);
+    const runner = fakeRunner({ "identity list --json": { code: 1, stdout: "", stderr: "boom" } });
 
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe("");
+    await baton("read", payload(proj), {}, () => runner);
+
+    expect(out).toContain(`on ${cfgA}: ${STOPPED_MSG}`);
+    expect(err).toContain("subscription transcripts skipped");
+  });
+
+  it("collects the stopped session from every profile of the client", async () => {
+    writeClients([
+      { kind: "profile", configDir: cfgA },
+      { kind: "profile", configDir: cfgB },
+    ]);
+    transcript(cfgA, "stopped", stoppedFx);
+    transcript(cfgB, "other", stoppedFx);
+
+    await baton("read", payload(proj));
+
+    expect(out).toContain("2 earlier session(s)");
+    expect(out.match(/- /g)).toHaveLength(2);
+  });
+
+  it("excludes the session that is reading", async () => {
+    writeClients([{ kind: "profile", configDir: cfgA }]);
+    transcript(cfgA, SELF_ID, stoppedFx);
+
+    await baton("read", payload(proj, SELF_ID));
+
+    expect(out).toBe("");
+  });
+
+  it("ignores a session that resumed and moved on", async () => {
+    writeClients([{ kind: "profile", configDir: cfgA }]);
+    transcript(cfgA, "two-turns", twoTurnsFx);
+
+    await baton("read", payload(proj));
+
+    expect(out).toBe("");
+  });
+
+  it("prints nothing without clients.json", async () => {
+    transcript(cfgA, "stopped", stoppedFx);
+
+    await baton("read", payload(proj));
+
+    expect(out).toBe("");
+    expect(err).toBe("");
+  });
+
+  it("prints nothing for a folder that no client owns", async () => {
+    writeClients([{ kind: "profile", configDir: cfgA }]);
+    transcript(cfgA, "stopped", stoppedFx);
+
+    await baton("read", payload(join(root, "other")));
+
+    expect(out).toBe("");
+  });
+
+  it("prints nothing without a config file", async () => {
+    rmSync(join(tmp, "config.yaml"));
+    writeClients([{ kind: "profile", configDir: cfgA }]);
+    transcript(cfgA, "stopped", stoppedFx);
+
+    await baton("read", payload(proj));
+
+    expect(out).toBe("");
+    expect(err).toBe("");
+  });
+
+  it("reports bad input on stderr and prints nothing", async () => {
+    await baton("read", "not json");
+
+    expect(out).toBe("");
+    expect(err).toContain("baton handoff read");
   });
 });

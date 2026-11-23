@@ -7,8 +7,8 @@ import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:c
 import { Command, InvalidArgumentError, Option } from "commander";
 import { type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
-import { listLines, readNotes, showNote } from "./commands/handoff.js";
-import { stateDir } from "../plugin/baton/scripts/lib.mjs";
+import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
+import { renderStopped } from "./handoff/render.js";
 import { realRunner, type Runner } from "./shim/runner.js";
 import { VERSION } from "./version.js";
 
@@ -18,6 +18,7 @@ export type CliDeps = {
   env: NodeJS.ProcessEnv;
   makeRunner: (bin: string) => Runner;
   spawn: SpawnFn;
+  stdin: () => Promise<string>;
 };
 
 function defaultDeps(): CliDeps {
@@ -26,6 +27,7 @@ function defaultDeps(): CliDeps {
     home: os.homedir(),
     env: process.env,
     makeRunner: realRunner,
+    stdin: readProcessStdin,
     spawn: (cmd: string, args: string[], opts: SpawnOptions): ChildProcess => nodeSpawn(cmd, args, opts),
   };
 }
@@ -86,24 +88,35 @@ function addLaunchCommand(program: Command, name: string, description: string, d
 function addHandoffCommand(program: Command, deps: CliDeps): void {
   const handoff = program
     .command("handoff")
-    .description("list and show the handoff notes left when a session hits a usage limit");
-  const root = stateDir(deps.env, deps.home);
-  handoff
-    .command("list")
-    .description("list handoff notes, newest first")
-    .action(() => {
-      for (const line of listLines(readNotes(root))) console.log(line);
-    });
+    .description("show or read the sessions in a folder that stopped on a usage limit");
+  const hookIo = (): HookIo => ({
+    stdin: deps.stdin,
+    stdout: (text) => process.stdout.write(text),
+    stderr: (text) => process.stderr.write(text),
+    env: deps.env,
+    home: deps.home,
+    now: () => new Date(),
+    configPath: resolveConfigPath(undefined, deps.env, deps.home),
+    makeRunner: deps.makeRunner,
+  });
   handoff
     .command("show")
-    .description("print the note pickNote would use for a folder, without consuming it")
+    .description("print the stopped sessions in a folder, without changing anything")
     .option("--cwd <dir>", "folder to look up (default: current directory)")
-    .action((opts: { cwd?: string }) => {
+    .action(async (opts: { cwd?: string }) => {
       const cwd = opts.cwd ? fs.realpathSync(path.resolve(deps.cwd, opts.cwd)) : deps.cwd;
-      const out = showNote(readNotes(root), cwd, Date.now());
-      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
-      process.exitCode = out.exitCode;
+      const text = renderStopped(await stoppedForFolder(hookIo(), cwd));
+      if (text === "") {
+        console.error(`no stopped sessions for ${cwd}`);
+        process.exitCode = 1;
+        return;
+      }
+      console.log(text);
     });
+  handoff
+    .command("read")
+    .description("SessionStart hook: print the pending note for the payload's folder and mark it consumed")
+    .action(() => handoffRead(hookIo()));
 }
 
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
