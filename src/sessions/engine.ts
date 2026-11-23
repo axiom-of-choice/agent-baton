@@ -27,6 +27,7 @@ const MANIFEST_NAME = "_manifest";
 // Conflict copies are never synced: they would travel as new "sessions".
 const CONFLICT_RE = /\.conflict-[^/]*\.(jsonl|md)$/;
 
+const bare = (etag: string): string => etag.replace(/^W\//, "").replace(/^"|"$/g, "");
 const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => Buffer.compare(a, b) === 0;
 const isPrefix = (prefix: Uint8Array, whole: Uint8Array): boolean =>
@@ -250,6 +251,8 @@ export async function syncRoots(o: {
 
       const conflict = (remote: Uint8Array): void => {
         record({ kind: "conflict", rel, savedAs: conflictCopy(abs, rel, remote) });
+        // Keep the manifest in step with the object, which is a complete version.
+        if (!dryRun && remoteEntry) adopt(remoteEntry);
       };
 
       // Only remote.
@@ -257,8 +260,8 @@ export async function syncRoots(o: {
         if (!hasRemote || !inManifest) continue;
         const got = await fetchRemote();
         if (!got) continue; // listed object vanished; leave it for the next run
+        // The object is always a complete version; its real sha wins over the manifest.
         const entry: Entry = { name, sha256: sha(got.data), size: got.data.length };
-        if (entry.sha256 !== inManifest.sha256) continue; // manifest and object disagree
         download(got.data, got.etag, entry);
         continue;
       }
@@ -281,12 +284,14 @@ export async function syncRoots(o: {
         remoteData = got.data;
         remoteEtag = got.etag;
         const entry: Entry = { name, sha256: sha(got.data), size: got.data.length };
-        if (remoteEntry && remoteEntry.sha256 !== entry.sha256) return false;
         remoteEntry = entry;
         return true;
       };
 
-      if (!remoteEntry) {
+      // If the object changed since our last sync, the manifest may lag behind it
+      // (another Mac wrote the object but not yet the manifest): read the real one.
+      const stale = !S || bare(S.etag) !== bare(listed);
+      if (!remoteEntry || stale) {
         if (!(await ensureData())) continue;
       }
       const re = remoteEntry as Entry;
@@ -299,13 +304,15 @@ export async function syncRoots(o: {
         // R is a prefix of L, provable from the saved state without a download.
         const provable =
           S !== undefined &&
+          !stale &&
           S.sha256 === re.sha256 &&
           S.size === re.size &&
           inManifest !== undefined &&
           S.size <= L.data.length &&
           sha(L.data.subarray(0, S.size)) === S.sha256;
         if (provable) {
-          await upload({ ifMatch: remoteEtag });
+          // The ETag of the exact content we last synced, not whatever is listed now.
+          await upload({ ifMatch: S.etag });
           continue;
         }
         if (!(await ensureData())) continue;
@@ -325,7 +332,7 @@ export async function syncRoots(o: {
       const lChanged = !S || S.sha256 !== L.sha;
       const rChanged = !S || S.sha256 !== re.sha256;
       if (lChanged && !rChanged) {
-        await upload({ ifMatch: remoteEtag });
+        await upload({ ifMatch: remoteData ? remoteEtag : (S as { etag: string }).etag });
       } else if (rChanged && !lChanged) {
         if (!(await ensureData())) continue;
         download(remoteData as Uint8Array, remoteEtag, remoteEntry as Entry);

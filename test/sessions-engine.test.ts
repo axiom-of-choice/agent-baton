@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -363,5 +364,128 @@ describe("syncRoots", () => {
     await sync(B, lost);
     expect(rd(jsonl(B))).toBe("l1\n");
     expect(rd(jsonl(A))).toBe("l1\n");
+  });
+
+  describe("object written, manifest not yet", () => {
+    const mname = () => objectName(key, "_manifest");
+    const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+    /** Every manifest entry must describe the object it points at. */
+    async function consistent(store: Store): Promise<void> {
+      const man = JSON.parse(
+        new TextDecoder().decode(await decrypt(key, (await store.get(mname()))!.data)),
+      ) as Record<string, { name: string; sha256: string; size: number }>;
+      expect(Object.keys(man).length).toBeGreaterThan(0);
+      for (const e of Object.values(man)) {
+        const data = await decrypt(key, (await store.get(e.name))!.data);
+        expect(e.sha256).toBe(sha256(data));
+        expect(e.size).toBe(data.length);
+      }
+    }
+
+    /** B's upload lands in the bucket but its manifest write fails once. */
+    async function bWritesObjectOnly(
+      inner: Store,
+      B: Mac,
+      write: () => void,
+    ): Promise<void> {
+      let fired = false;
+      const { store } = spy(inner, (name) => {
+        if (name === mname() && !fired) {
+          fired = true;
+          throw new Error("B died");
+        }
+      });
+      write();
+      await expect(sync(B, store)).rejects.toThrow("B died");
+      expect(fired).toBe(true);
+    }
+
+    it("jsonl: a shortcut upload does not overwrite the unrecorded version", async () => {
+      const inner = memoryStore();
+      const A = mac("A");
+      const B = mac("B");
+      put(jsonl(A), "v1\n");
+      await sync(A, inner);
+      await sync(B, inner);
+      await bWritesObjectOnly(inner, B, () => put(jsonl(B), "v1\nfrom-B\n"));
+      put(jsonl(A), "v1\nfrom-A\n");
+      const resA = await sync(A, inner);
+      expect(resA.some((x) => x.kind === "conflict")).toBe(true);
+      expect(rd(jsonl(A))).toBe("v1\nfrom-A\n");
+      const copy = files(A).map((f) => rd(path.join(A.dir, PROJ, f)));
+      expect(copy).toEqual(["v1\nfrom-B\n"]);
+      await sync(B, inner);
+      expect(rd(jsonl(B))).toBe("v1\nfrom-B\n");
+      await sync(A, inner);
+      expect(rd(jsonl(A))).toBe("v1\nfrom-A\n");
+      expect(files(A)).toHaveLength(1);
+      const remote = mac("R");
+      await sync(remote, inner);
+      expect(rd(jsonl(remote))).toBe("v1\nfrom-B\n");
+      await consistent(inner);
+    });
+
+    it("md: a shortcut upload does not overwrite the unrecorded version", async () => {
+      const inner = memoryStore();
+      const A = mac("A");
+      const B = mac("B");
+      put(memory(A), "v1\n");
+      await sync(A, inner);
+      await sync(B, inner);
+      await bWritesObjectOnly(inner, B, () => put(memory(B), "B-edit\n"));
+      put(memory(A), "A-edit\n");
+      const resA = await sync(A, inner);
+      expect(resA.some((x) => x.kind === "conflict")).toBe(true);
+      expect(rd(memory(A))).toBe("A-edit\n");
+      const dir = path.join(A.dir, PROJ, "memory");
+      const copies = readdirSync(dir).filter((f) => f.includes(".conflict-"));
+      expect(copies.map((f) => rd(path.join(dir, f)))).toEqual(["B-edit\n"]);
+      await sync(B, inner);
+      expect(rd(memory(B))).toBe("B-edit\n");
+      const remote = mac("R");
+      await sync(remote, inner);
+      expect(rd(memory(remote))).toBe("B-edit\n");
+      await consistent(inner);
+    });
+
+    it("repairs a manifest entry that disagrees with its object", async () => {
+      const inner = memoryStore();
+      const A = mac("A");
+      const B = mac("B");
+      put(jsonl(A), "v1\n");
+      await sync(A, inner);
+      await sync(B, inner);
+      // the object moves on, the manifest still says v1
+      const name = objectName(key, `.claude/${PROJ}/${SID}.jsonl`);
+      const cur = await inner.get(name);
+      await inner.put(name, await encrypt(key, new TextEncoder().encode("v1\nv2\n")), {
+        ifMatch: cur!.etag,
+      });
+      await expect(consistent(inner)).rejects.toThrow();
+      // a Mac that already holds v1 notices and repairs it
+      const res = await sync(B, inner);
+      expect(kinds(res)).toEqual([`download:.claude/${PROJ}/${SID}.jsonl`]);
+      expect(rd(jsonl(B))).toBe("v1\nv2\n");
+      await consistent(inner);
+      await sync(A, inner);
+      expect(rd(jsonl(A))).toBe("v1\nv2\n");
+    });
+
+    it("repairs a mismatch when the Mac has no local copy", async () => {
+      const inner = memoryStore();
+      const A = mac("A");
+      put(jsonl(A), "v1\n");
+      await sync(A, inner);
+      const name = objectName(key, `.claude/${PROJ}/${SID}.jsonl`);
+      const cur = await inner.get(name);
+      await inner.put(name, await encrypt(key, new TextEncoder().encode("v1\nv2\n")), {
+        ifMatch: cur!.etag,
+      });
+      const B = mac("B");
+      await sync(B, inner);
+      expect(rd(jsonl(B))).toBe("v1\nv2\n");
+      await consistent(inner);
+    });
   });
 });
