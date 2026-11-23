@@ -177,6 +177,43 @@ describe("sync", () => {
     expect(r.lines).toHaveLength(1);
     expect(r.lines[0]).toMatch(/^\[conflict\] \.claude\/p1\/a\.jsonl -> /);
   });
+
+  it("says up to date when nothing moved, and --quiet still prints nothing", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
+    const store = memoryStore();
+    await run("sync", {}, store);
+    expect((await run("sync", {}, store)).lines).toEqual(["up to date (1 unchanged)"]);
+    expect((await run("sync", { quiet: true }, store)).lines).toEqual([]);
+  });
+
+  it("downloads into a profile dir that has no projects folder yet", async () => {
+    const gcp = path.join(home, ".claude-gcp");
+    mkdirSync(gcp);
+    writeConfig(bucketYaml(), [{ accounts: [{ kind: "profile", configDir: gcp }] }]);
+    writeCreds();
+    await run("init");
+    // another device uploads a session for the .claude-gcp profile
+    const store = memoryStore();
+    const { syncRoots } = await import("../src/sessions/engine.js");
+    const remote = path.join(home, "remote-gcp", "projects");
+    put(path.join(remote, "p1", "a.jsonl"), "one\n");
+    await syncRoots({
+      roots: [{ profile: ".claude-gcp", dir: remote }],
+      store,
+      key: readFileSync(path.join(home, "sessions.key"), "utf8").trim(),
+      device: "mac-b",
+      stateFile: path.join(home, "state-remote", "sessions-state.json"),
+      dryRun: false,
+      nowIso: "2026-11-23T15:50:00.000Z",
+    });
+    const r = await run("sync", {}, store);
+    expect(r.exitCode).toBe(0);
+    expect(r.lines).toContain("[download] .claude-gcp/p1/a.jsonl");
+    expect(readFileSync(path.join(gcp, "projects", "p1", "a.jsonl"), "utf8")).toBe("one\n");
+  });
 });
 
 describe("status", () => {
@@ -197,6 +234,19 @@ describe("status", () => {
     r = await run("status");
     expect(r.lines).toContain("in manifest: 1");
     expect(r.lines.at(-1)).toMatch(/^last sync: 20\d\d-/);
+  });
+
+  it("does not create a missing projects folder", async () => {
+    const gcp = path.join(home, ".claude-gcp");
+    mkdirSync(gcp);
+    writeConfig(bucketYaml(), [{ accounts: [{ kind: "profile", configDir: gcp }] }]);
+    writeCreds();
+    await run("init");
+    const r = await run("status");
+    expect(r.lines).toEqual(["mode: bucket", "roots: none", "in manifest: 0", "last sync: never"]);
+    expect(existsSync(path.join(gcp, "projects"))).toBe(false);
+    await run("sync", { dryRun: true });
+    expect(existsSync(path.join(gcp, "projects"))).toBe(false);
   });
 
   it("reports a missing config as one line with exit 1", async () => {

@@ -33,10 +33,16 @@ export type SessionsResult = { lines: string[]; exitCode: number };
 const fail = (line: string): SessionsResult => ({ lines: [line], exitCode: 1 });
 const msg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-// ~/.claude/projects plus each profile account's projects folder; deduped by realpath, existing only.
+// ~/.claude/projects plus each profile account's projects folder; deduped by realpath.
+// A profile dir that exists without `projects` is included only when `createMissing` (sync),
+// flagged `missing`; the caller creates the folder. Otherwise such dirs are skipped.
 // `link` is the unresolved projects path, which syncthing-setup replaces with a symlink.
-type LocalRoot = Root & { link: string };
-function collectRoots(home: string, clients: { accounts: { kind: string; configDir?: string }[] }[]): LocalRoot[] {
+type LocalRoot = Root & { link: string; missing: boolean };
+function collectRoots(
+  home: string,
+  clients: { accounts: { kind: string; configDir?: string }[] }[],
+  createMissing: boolean,
+): LocalRoot[] {
   const dirs = [path.join(home, ".claude")];
   for (const c of clients) {
     for (const a of c.accounts) if (a.kind === "profile" && a.configDir) dirs.push(a.configDir);
@@ -45,11 +51,12 @@ function collectRoots(home: string, clients: { accounts: { kind: string; configD
   const roots: LocalRoot[] = [];
   for (const d of dirs) {
     const projects = path.join(d, "projects");
-    if (!fs.existsSync(projects)) continue;
-    const dir = canonicalPath(projects);
+    const missing = !fs.existsSync(projects);
+    if (missing && !(createMissing && fs.existsSync(d))) continue;
+    const dir = missing ? path.join(canonicalPath(d), "projects") : canonicalPath(projects);
     if (seen.has(dir)) continue;
     seen.add(dir);
-    roots.push({ profile: path.basename(d), dir, link: projects });
+    roots.push({ profile: path.basename(d), dir, link: projects, missing });
   }
   return roots;
 }
@@ -132,7 +139,7 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
   }
 
   const bucket = sessions?.bucket;
-  const roots = collectRoots(req.home, clients);
+  const roots = collectRoots(req.home, clients, req.sub === "sync");
 
   if (req.sub === "syncthing-setup") {
     if (mode !== "syncthing") return fail("sessions mode is bucket; set sessions.mode to syncthing in the config first");
@@ -212,6 +219,7 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
 
   let actions;
   try {
+    if (!req.dryRun) for (const r of roots) if (r.missing) fs.mkdirSync(r.link);
     actions = await syncRoots({
       roots,
       store,
@@ -234,8 +242,11 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
     else if (!req.quiet) lines.push(`[${a.kind}] ${a.rel}`);
   }
   if (!req.quiet) {
+    const changed = counts.upload + counts.download + counts.conflict > 0;
     lines.push(
-      `${req.dryRun ? "dry run: " : ""}${counts.upload} uploaded, ${counts.download} downloaded, ${counts.conflict} conflicts, ${counts.same} unchanged`,
+      changed
+        ? `${req.dryRun ? "dry run: " : ""}${counts.upload} uploaded, ${counts.download} downloaded, ${counts.conflict} conflicts, ${counts.same} unchanged`
+        : `up to date (${counts.same} unchanged)`,
     );
   }
   return { lines, exitCode: 0 };
