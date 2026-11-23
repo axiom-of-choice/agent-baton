@@ -1,0 +1,364 @@
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { decrypt, encrypt, objectName } from "./crypto.js";
+import { PreconditionFailed, type Store } from "./store.js";
+
+export type Root = { profile: string; dir: string };
+export type Action =
+  | { kind: "upload" | "download" | "same"; rel: string }
+  | { kind: "conflict"; rel: string; savedAs: string };
+
+type Entry = { name: string; sha256: string; size: number };
+type Manifest = Record<string, Entry>;
+type State = Record<string, { etag: string; sha256: string; size: number }>;
+
+const MAX_ATTEMPTS = 3;
+const MANIFEST_NAME = "_manifest";
+// Conflict copies are never synced: they would travel as new "sessions".
+const CONFLICT_RE = /\.conflict-[^/]*\.(jsonl|md)$/;
+
+const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
+const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => Buffer.compare(a, b) === 0;
+const isPrefix = (prefix: Uint8Array, whole: Uint8Array): boolean =>
+  prefix.length <= whole.length && bytesEqual(prefix, whole.subarray(0, prefix.length));
+
+/** Only `.jsonl`, and `.md` under a `memory` directory; never conflict copies. */
+export function eligible(within: string): boolean {
+  if (CONFLICT_RE.test(within)) return false;
+  if (within.endsWith(".jsonl")) return true;
+  if (!within.endsWith(".md")) return false;
+  return within.split("/").slice(0, -1).includes("memory");
+}
+
+function scan(dir: string, base = ""): string[] {
+  const out: string[] = [];
+  let entries;
+  try {
+    entries = readdirSync(path.join(dir, base), { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const within = base ? `${base}/${e.name}` : e.name;
+    // Dirent says false for symlinks, so internal symlinks are not followed.
+    if (e.isDirectory()) out.push(...scan(dir, within));
+    else if (e.isFile() && eligible(within)) out.push(within);
+  }
+  return out;
+}
+
+function writeAtomic(abs: string, data: Uint8Array, mode = 0o600): void {
+  mkdirSync(path.dirname(abs), { recursive: true });
+  const tmp = `${abs}.baton-tmp-${process.pid}`;
+  writeFileSync(tmp, data, { mode });
+  chmodSync(tmp, mode);
+  renameSync(tmp, abs);
+}
+
+function loadState(file: string): State {
+  try {
+    const v: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return v && typeof v === "object" ? (v as State) : {};
+  } catch {
+    return {};
+  }
+}
+
+const safeDevice = (d: string): string => d.replace(/[^A-Za-z0-9_-]/g, "_") || "device";
+const safeDate = (iso: string): string => iso.replace(/[^A-Za-z0-9_-]/g, "-");
+
+type Local = { abs: string; data: Uint8Array; sha: string };
+
+export async function syncRoots(o: {
+  roots: Root[];
+  store: Store;
+  key: string;
+  device: string;
+  stateFile: string;
+  dryRun: boolean;
+  nowIso: string;
+}): Promise<Action[]> {
+  const { roots, store, key, dryRun } = o;
+  const seenProfiles = new Set<string>();
+  for (const r of roots) {
+    if (seenProfiles.has(r.profile)) throw new Error(`duplicate profile name: ${r.profile}`);
+    seenProfiles.add(r.profile);
+  }
+  const rootOf = new Map(roots.map((r) => [r.profile, r.dir]));
+  const state = loadState(o.stateFile);
+  const results = new Map<string, Action>();
+  const record = (a: Action): void => {
+    const prev = results.get(a.rel);
+    if (!prev || prev.kind === "same" || a.kind !== "same") results.set(a.rel, a);
+  };
+
+  /** Resolves a rel to an absolute path, or null if it is not one of ours. */
+  const absOf = (rel: string): string | null => {
+    const i = rel.indexOf("/");
+    if (i <= 0) return null;
+    const dir = rootOf.get(rel.slice(0, i));
+    const within = rel.slice(i + 1);
+    if (!dir || !within) return null;
+    const parts = within.split("/");
+    if (parts.some((p) => p === "" || p === "." || p === "..")) return null;
+    if (!eligible(within)) return null;
+    return path.join(dir, ...parts);
+  };
+
+  const readManifest = async (): Promise<{ m: Manifest; etag: string | null }> => {
+    const got = await store.get(objectName(key, MANIFEST_NAME));
+    if (!got) return { m: {}, etag: null };
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(await decrypt(key, got.data)));
+    return { m: (parsed && typeof parsed === "object" ? parsed : {}) as Manifest, etag: got.etag };
+  };
+
+  const conflictCopy = (abs: string, rel: string, remote: Uint8Array): string => {
+    const ext = abs.endsWith(".md") ? ".md" : ".jsonl";
+    const stem = abs.slice(0, -ext.length);
+    const relStem = rel.slice(0, -ext.length);
+    const dir = path.dirname(abs);
+    const prefix = `${path.basename(stem)}.conflict-`;
+    // Reuse an existing copy with the same content, so reruns do not pile up copies.
+    if (existsSync(dir)) {
+      for (const f of readdirSync(dir).sort()) {
+        if (!f.startsWith(prefix) || !f.endsWith(ext)) continue;
+        try {
+          if (bytesEqual(readFileSync(path.join(dir, f)), remote)) {
+            return path.posix.join(path.posix.dirname(rel), f);
+          }
+        } catch {
+          /* unreadable: ignore */
+        }
+      }
+    }
+    const tag = `${safeDevice(o.device)}-${safeDate(o.nowIso)}`;
+    let n = 1;
+    let dest = `${stem}.conflict-${tag}${ext}`;
+    let savedAs = `${relStem}.conflict-${tag}${ext}`;
+    while (existsSync(dest)) {
+      n += 1;
+      dest = `${stem}.conflict-${tag}-${n}${ext}`;
+      savedAs = `${relStem}.conflict-${tag}-${n}${ext}`;
+    }
+    if (!dryRun) writeAtomic(dest, remote);
+    return savedAs;
+  };
+
+  const attempt = async (): Promise<void> => {
+    const { m: manifest, etag: manifestEtag } = await readManifest();
+    const next: Manifest = { ...manifest };
+    const etags = new Map((await store.list("o/")).map((x) => [x.name, x.etag]));
+    const newState: State = { ...state };
+    let manifestChanged = false;
+
+    const local = new Map<string, Local>();
+    for (const r of roots) {
+      for (const within of scan(r.dir)) {
+        const abs = path.join(r.dir, ...within.split("/"));
+        let data: Uint8Array;
+        try {
+          data = readFileSync(abs);
+        } catch {
+          continue;
+        }
+        local.set(`${r.profile}/${within}`, { abs, data, sha: sha(data) });
+      }
+    }
+
+    const rels = [...new Set([...local.keys(), ...Object.keys(manifest)])].sort();
+    for (const rel of rels) {
+      const L = local.get(rel);
+      const abs = L?.abs ?? absOf(rel);
+      if (!abs) continue; // remote path that is not ours or not safe
+      const name = objectName(key, rel);
+      const listed = etags.get(name);
+      const inManifest = manifest[rel];
+      // An object with no manifest entry is left over from an interrupted run.
+      const hasRemote = listed !== undefined;
+      const S = state[rel];
+
+      let R: { entry: Entry; etag: string; data?: Uint8Array } | null = null;
+      if (hasRemote) {
+        if (inManifest) R = { entry: inManifest, etag: listed };
+        else R = null; // resolved below, needs a download
+      }
+
+      const fetchRemote = async (): Promise<{ data: Uint8Array; etag: string } | null> => {
+        const got = await store.get(name);
+        if (!got) return null;
+        return { data: await decrypt(key, got.data), etag: got.etag };
+      };
+
+      const adopt = (entry: Entry): void => {
+        if (!inManifest || inManifest.sha256 !== entry.sha256 || inManifest.size !== entry.size) {
+          next[rel] = entry;
+          manifestChanged = true;
+        }
+      };
+
+      const upload = async (
+        cond: { ifMatch?: string; ifNoneMatch?: "*" },
+      ): Promise<void> => {
+        if (!L) return;
+        const entry: Entry = { name, sha256: L.sha, size: L.data.length };
+        if (!dryRun) {
+          const etag = await store.put(name, await encrypt(key, L.data), cond);
+          newState[rel] = { etag, sha256: L.sha, size: L.data.length };
+          next[rel] = entry;
+          manifestChanged = true;
+        }
+        record({ kind: "upload", rel });
+      };
+
+      const download = (data: Uint8Array, etag: string, entry: Entry): void => {
+        if (!dryRun) {
+          if (L) {
+            // The local file may have grown since it was read; do not replace it then.
+            let now: Uint8Array;
+            try {
+              now = readFileSync(abs);
+            } catch {
+              return;
+            }
+            if (sha(now) !== L.sha) return;
+          }
+          const mode = L ? statSync(abs).mode & 0o777 : 0o600;
+          writeAtomic(abs, data, mode);
+          newState[rel] = { etag, sha256: entry.sha256, size: entry.size };
+          adopt(entry);
+        }
+        record({ kind: "download", rel });
+      };
+
+      const same = (etag: string, entry: Entry): void => {
+        if (!dryRun) {
+          newState[rel] = { etag, sha256: entry.sha256, size: entry.size };
+          adopt(entry);
+        }
+        record({ kind: "same", rel });
+      };
+
+      const conflict = (remote: Uint8Array): void => {
+        record({ kind: "conflict", rel, savedAs: conflictCopy(abs, rel, remote) });
+      };
+
+      // Only remote.
+      if (!L) {
+        if (!hasRemote || !inManifest) continue;
+        const got = await fetchRemote();
+        if (!got) continue; // listed object vanished; leave it for the next run
+        const entry: Entry = { name, sha256: sha(got.data), size: got.data.length };
+        if (entry.sha256 !== inManifest.sha256) continue; // manifest and object disagree
+        download(got.data, got.etag, entry);
+        continue;
+      }
+
+      // Only local, or the object is missing although the manifest lists it.
+      if (!hasRemote) {
+        await upload({ ifNoneMatch: "*" });
+        continue;
+      }
+
+      // Both sides. Settle the remote content when we can without a download.
+      let remoteData: Uint8Array | undefined;
+      let remoteEtag = listed;
+      let remoteEntry: Entry | null = R?.entry ?? null;
+
+      const ensureData = async (): Promise<boolean> => {
+        if (remoteData) return true;
+        const got = await fetchRemote();
+        if (!got) return false;
+        remoteData = got.data;
+        remoteEtag = got.etag;
+        const entry: Entry = { name, sha256: sha(got.data), size: got.data.length };
+        if (remoteEntry && remoteEntry.sha256 !== entry.sha256) return false;
+        remoteEntry = entry;
+        return true;
+      };
+
+      if (!remoteEntry) {
+        if (!(await ensureData())) continue;
+      }
+      const re = remoteEntry as Entry;
+      if (re.sha256 === L.sha) {
+        same(remoteEtag, re);
+        continue;
+      }
+
+      if (abs.endsWith(".jsonl")) {
+        // R is a prefix of L, provable from the saved state without a download.
+        const provable =
+          S !== undefined &&
+          S.sha256 === re.sha256 &&
+          S.size === re.size &&
+          inManifest !== undefined &&
+          S.size <= L.data.length &&
+          sha(L.data.subarray(0, S.size)) === S.sha256;
+        if (provable) {
+          await upload({ ifMatch: remoteEtag });
+          continue;
+        }
+        if (!(await ensureData())) continue;
+        const rd = remoteData as Uint8Array;
+        const entry = remoteEntry as Entry;
+        if (rd.length < L.data.length && isPrefix(rd, L.data)) {
+          await upload({ ifMatch: remoteEtag });
+        } else if (L.data.length < rd.length && isPrefix(L.data, rd)) {
+          download(rd, remoteEtag, entry);
+        } else {
+          conflict(rd);
+        }
+        continue;
+      }
+
+      // .md: decide by what changed since the last sync.
+      const lChanged = !S || S.sha256 !== L.sha;
+      const rChanged = !S || S.sha256 !== re.sha256;
+      if (lChanged && !rChanged) {
+        await upload({ ifMatch: remoteEtag });
+      } else if (rChanged && !lChanged) {
+        if (!(await ensureData())) continue;
+        download(remoteData as Uint8Array, remoteEtag, remoteEntry as Entry);
+      } else {
+        if (!(await ensureData())) continue;
+        conflict(remoteData as Uint8Array);
+      }
+    }
+
+    if (dryRun) return;
+    if (manifestChanged) {
+      const body = Object.fromEntries(Object.entries(next).sort(([a], [b]) => (a < b ? -1 : 1)));
+      const blob = await encrypt(key, new TextEncoder().encode(JSON.stringify(body)));
+      const mname = objectName(key, MANIFEST_NAME);
+      await store.put(
+        mname,
+        blob,
+        manifestEtag === null ? { ifNoneMatch: "*" } : { ifMatch: manifestEtag },
+      );
+    }
+    // State is saved only once the remote manifest agrees with it.
+    if (JSON.stringify(newState) !== JSON.stringify(state)) {
+      writeAtomic(o.stateFile, new TextEncoder().encode(JSON.stringify(newState, null, 2)));
+    }
+  };
+
+  for (let i = 1; ; i++) {
+    try {
+      await attempt();
+      break;
+    } catch (e) {
+      if (!(e instanceof PreconditionFailed) || i >= MAX_ATTEMPTS) throw e;
+    }
+  }
+  return [...results.values()].sort((a, b) => (a.rel < b.rel ? -1 : 1));
+}
