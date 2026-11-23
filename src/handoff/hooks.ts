@@ -25,7 +25,7 @@ export async function readProcessStdin(): Promise<string> {
 const msg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 // Identity name -> directory, from agent-shim. Throws on any failure.
-async function identityDirectories(io: HookIo, bin: string): Promise<Map<string, string>> {
+export async function identityDirectories(io: Pick<HookIo, "makeRunner">, bin: string): Promise<Map<string, string>> {
   const res = await io.makeRunner(bin).run(["identity", "list", "--json"]);
   if (res.code !== 0) throw new Error(`identity list --json: ${res.stderr}`);
   const data: unknown = JSON.parse(res.stdout);

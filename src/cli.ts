@@ -7,6 +7,7 @@ import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:c
 import { Command, InvalidArgumentError, Option } from "commander";
 import { deviceName } from "./device.js";
 import { type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
+import { importSessions } from "./commands/import-sessions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
 import { renderStopped } from "./handoff/render.js";
@@ -122,6 +123,29 @@ function addHandoffCommand(program: Command, deps: CliDeps): void {
     .action(() => handoffRead(hookIo()));
 }
 
+function addImportSessionsCommand(program: Command, deps: CliDeps): void {
+  program
+    .command("import-sessions")
+    .description("copy a client's transcripts from an old profile into the folder its baton account uses")
+    .requiredOption("--from <configDir>", "old Claude config directory (read only)")
+    .option("--client <name>", "client (default: the one that owns the current directory)")
+    .option("--dry-run", "show what would be copied, without writing")
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .action(async (opts: { from: string; client?: string; dryRun?: boolean; config?: string }) => {
+      const out = await importSessions({
+        cwd: deps.cwd,
+        home: deps.home,
+        configPath: resolveConfigPath(opts.config, deps.env, deps.home),
+        from: path.resolve(deps.cwd, opts.from),
+        client: opts.client,
+        dryRun: opts.dryRun === true,
+        makeRunner: deps.makeRunner,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+}
+
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
@@ -135,6 +159,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   addLaunchCommand(program, "run", "launch the agent for the client that owns this directory", deps, true);
   addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);
   addHandoffCommand(program, deps);
+  addImportSessionsCommand(program, deps);
   return program;
 }
 
