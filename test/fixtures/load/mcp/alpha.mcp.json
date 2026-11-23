@@ -1,0 +1,6 @@
+{
+  "mcpServers": {
+    "notes": { "command": "npx", "args": ["-y", "notes-mcp"] },
+    "search": { "type": "http", "url": "https://example.com/mcp" }
+  }
+}

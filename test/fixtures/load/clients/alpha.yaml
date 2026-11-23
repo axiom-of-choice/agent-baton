@@ -1,0 +1,6 @@
+client: alpha
+dirs: [~/alpha]
+mcp:
+  file: ~/mcp/alpha.mcp.json
+accounts:
+  - subscription: alpha

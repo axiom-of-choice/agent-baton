@@ -1,0 +1,26 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "/h/src/instructions/alpha-CLAUDE.md"
+  ],
+  "mcp": {
+    "local-one": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "srv"
+      ],
+      "environment": {
+        "K": "v"
+      },
+      "enabled": true
+    },
+    "remote-one": {
+      "type": "remote",
+      "url": "https://x.test/mcp",
+      "headers": {},
+      "enabled": true
+    }
+  }
+}
