@@ -119,7 +119,8 @@ describe("sync and check", () => {
 
     expect(fs.existsSync(path.join(home, "alpha"))).toBe(false);
     expect(fs.existsSync(path.join(home, "state", "clients.json"))).toBe(false);
-    expect(out.lines.some((l) => l.startsWith("[created]"))).toBe(true);
+    expect(out.lines.some((l) => l.startsWith("[would create]"))).toBe(true);
+    expect(out.lines.some((l) => l.startsWith("[created]"))).toBe(false);
     expect(out.exitCode).toBe(1);
   });
 

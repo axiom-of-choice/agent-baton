@@ -78,8 +78,8 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
 
   const lines: string[] = [];
   const files = applyFiles(plan.files, { check, stateDir });
-  for (const p of files.created) lines.push(`[created] ${p}`);
-  for (const p of files.updated) lines.push(`[updated] ${p}`);
+  for (const p of files.created) lines.push(`[${check ? "would create" : "created"}] ${p}`);
+  for (const p of files.updated) lines.push(`[${check ? "would update" : "updated"}] ${p}`);
   for (const c of files.conflicts) lines.push(`[conflict] ${c.path}: ${c.reason}`);
 
   const runner = (opts.makeRunner ?? realRunner)(bin);
