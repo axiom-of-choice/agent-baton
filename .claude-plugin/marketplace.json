@@ -1,0 +1,1 @@
+{"name":"baton","owner":{"name":"axiom-of-choice"},"plugins":[{"name":"baton","source":"./plugin/baton","description":"Handoff notes when a Claude session hits a usage limit"}]}

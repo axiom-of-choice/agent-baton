@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-import { realpathSync } from "node:fs";
+import fs, { realpathSync } from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
+import { listLines, readNotes, showNote } from "./commands/handoff.js";
+import { stateDir } from "../plugin/baton/scripts/lib.mjs";
 import { realRunner, type Runner } from "./shim/runner.js";
 import { VERSION } from "./version.js";
 
@@ -80,6 +83,29 @@ function addLaunchCommand(program: Command, name: string, description: string, d
   });
 }
 
+function addHandoffCommand(program: Command, deps: CliDeps): void {
+  const handoff = program
+    .command("handoff")
+    .description("list and show the handoff notes left when a session hits a usage limit");
+  const root = stateDir(deps.env, deps.home);
+  handoff
+    .command("list")
+    .description("list handoff notes, newest first")
+    .action(() => {
+      for (const line of listLines(readNotes(root))) console.log(line);
+    });
+  handoff
+    .command("show")
+    .description("print the note pickNote would use for a folder, without consuming it")
+    .option("--cwd <dir>", "folder to look up (default: current directory)")
+    .action((opts: { cwd?: string }) => {
+      const cwd = opts.cwd ? fs.realpathSync(path.resolve(deps.cwd, opts.cwd)) : deps.cwd;
+      const out = showNote(readNotes(root), cwd, Date.now());
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+}
+
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
@@ -88,6 +114,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   addApplyCommand(program, "check", "check", "report what sync would change, without changing anything");
   addLaunchCommand(program, "run", "launch the agent for the client that owns this directory", deps, true);
   addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);
+  addHandoffCommand(program, deps);
   return program;
 }
 
