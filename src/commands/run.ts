@@ -1,15 +1,13 @@
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
-import { parse } from "yaml";
 import type { ResolvedAccount, ResolvedClient } from "../compile/types.js";
 import { buildLaunch, type Launch } from "../launch/build.js";
 import { chooseAccount, pickWithoutProbe } from "../launch/choose.js";
 import { resolveClient } from "../launch/resolve.js";
-import { type Config, ConfigSchema } from "../manifest/schema.js";
-import { canonicalPath, resolvePath } from "../paths.js";
+import { canonicalPath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
+import { loadClients } from "./clients.js";
 import { resolveConfigPath } from "./sync.js";
 
 export type Agent = "claude" | "opencode";
@@ -43,24 +41,20 @@ export function describeCommand(l: Launch): string {
 
 export async function prepareLaunch(req: LaunchRequest): Promise<Prepared> {
   const configPath = resolveConfigPath(req.configPath, req.env, req.home);
-  let config: Config;
-  try {
-    const parsed = ConfigSchema.safeParse(parse(fs.readFileSync(configPath, "utf8")));
-    if (!parsed.success) return fail([`[invalid] ${configPath}: ${parsed.error.message}`], 2);
-    config = parsed.data;
-  } catch (err) {
-    return fail([`cannot read config ${configPath}: ${(err as Error).message}`], 1);
+  const loaded = loadClients(configPath, req.home);
+  if (!loaded.ok) {
+    switch (loaded.kind) {
+      case "config-invalid":
+        return fail([`[invalid] ${loaded.path}: ${loaded.detail}`], 2);
+      case "clients-missing":
+        return fail(['run "baton sync" first'], 1);
+      case "clients-unreadable":
+        return fail([`cannot read ${loaded.path}: ${loaded.detail}`], 1);
+      default:
+        return fail([`cannot read config ${loaded.path}: ${loaded.detail}`], 1);
+    }
   }
-
-  const source = resolvePath(config.source, { home: req.home, source: req.home });
-  const stateDir = resolvePath(config.stateDir, { home: req.home, source });
-  let clients: ResolvedClient[];
-  try {
-    clients = JSON.parse(fs.readFileSync(path.join(stateDir, "clients.json"), "utf8")) as ResolvedClient[];
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return fail(['run "baton sync" first'], 1);
-    return fail([`cannot read ${path.join(stateDir, "clients.json")}: ${(err as Error).message}`], 1);
-  }
+  const { config, clients } = loaded;
 
   const cwd = fs.realpathSync(req.cwd);
   const client = resolveClient(cwd, clients.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));

@@ -1,10 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-import { parse } from "yaml";
-import type { ResolvedClient } from "../compile/types.js";
+import { loadClients } from "../commands/clients.js";
 import { resolveClient } from "../launch/resolve.js";
-import { ConfigSchema } from "../manifest/schema.js";
-import { canonicalPath, resolvePath } from "../paths.js";
+import { canonicalPath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
 import { renderStopped } from "./render.js";
 import { findStoppedSessions, type StoppedSession } from "./transcripts.js";
@@ -28,8 +24,6 @@ export async function readProcessStdin(): Promise<string> {
 
 const msg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === "ENOENT";
-
 // Identity name -> directory, from agent-shim. Throws on any failure.
 async function identityDirectories(io: HookIo, bin: string): Promise<Map<string, string>> {
   const res = await io.makeRunner(bin).run(["identity", "list", "--json"]);
@@ -49,25 +43,12 @@ export async function stoppedForFolder(
   cwdIn: string,
   excludeSessionId?: string,
 ): Promise<StoppedSession[]> {
-  let config: ReturnType<typeof ConfigSchema.parse>;
-  try {
-    const parsed = ConfigSchema.safeParse(parse(fs.readFileSync(io.configPath, "utf8")));
-    if (!parsed.success) throw new Error(`invalid config ${io.configPath}: ${parsed.error.message}`);
-    config = parsed.data;
-  } catch (err) {
-    if (isMissing(err)) return [];
-    throw err;
+  const loaded = loadClients(io.configPath, io.home);
+  if (!loaded.ok) {
+    if (loaded.kind === "config-missing" || loaded.kind === "clients-missing") return [];
+    throw new Error(loaded.kind === "config-invalid" ? `invalid config ${loaded.path}: ${loaded.detail}` : loaded.detail);
   }
-
-  const source = resolvePath(config.source, { home: io.home, source: io.home });
-  const root = resolvePath(config.stateDir, { home: io.home, source });
-  let clients: ResolvedClient[];
-  try {
-    clients = JSON.parse(fs.readFileSync(path.join(root, "clients.json"), "utf8")) as ResolvedClient[];
-  } catch (err) {
-    if (isMissing(err)) return [];
-    throw err;
-  }
+  const { config, clients } = loaded;
 
   const cwd = canonicalPath(cwdIn);
   const client = resolveClient(cwd, clients.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
