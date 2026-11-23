@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { generateKey } from "../sessions/crypto.js";
 import { deviceName } from "../device.js";
-import { eligible, type Root, syncRoots } from "../sessions/engine.js";
+import { type Root, scan, syncRoots } from "../sessions/engine.js";
 import { readCredentials, s3Store, type Store } from "../sessions/store.js";
 import { canonicalPath, resolvePath } from "../paths.js";
 import { loadClients } from "./clients.js";
@@ -51,22 +51,6 @@ function collectRoots(home: string, clients: { accounts: { kind: string; configD
   return roots;
 }
 
-function countLocal(dir: string, base = ""): number {
-  let n = 0;
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(path.join(dir, base), { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  for (const e of entries) {
-    const within = base ? `${base}/${e.name}` : e.name;
-    if (e.isDirectory()) n += countLocal(dir, within);
-    else if (e.isFile() && eligible(within)) n++;
-  }
-  return n;
-}
-
 function readKey(file: string): string {
   const mode = fs.statSync(file).mode & 0o777;
   if (mode !== 0o600) throw new Error(`${file} must have permissions 600, found ${mode.toString(8)}`);
@@ -94,7 +78,7 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
   if (req.sub === "status") {
     const lines = [`mode: ${mode}`];
     if (roots.length === 0) lines.push("roots: none");
-    for (const r of roots) lines.push(`root: ${r.profile} ${r.dir} (${countLocal(r.dir)} local files)`);
+    for (const r of roots) lines.push(`root: ${r.profile} ${r.dir} (${scan(r.dir).length} local files)`);
     if (mode === "bucket") {
       let synced = 0;
       let last = "never";

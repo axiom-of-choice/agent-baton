@@ -41,7 +41,8 @@ export function eligible(within: string): boolean {
   return within.split("/").slice(0, -1).includes("memory");
 }
 
-function scan(dir: string, base = ""): string[] {
+/** Relative paths of the eligible files under `dir`; internal symlinks are not followed. */
+export function scan(dir: string, base = ""): string[] {
   const out: string[] = [];
   let entries;
   try {
