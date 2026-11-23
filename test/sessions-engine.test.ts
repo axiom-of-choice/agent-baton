@@ -14,6 +14,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decrypt, encrypt, generateKey, objectName } from "../src/sessions/crypto.js";
 import { syncRoots, type Action } from "../src/sessions/engine.js";
+import { switchBranch } from "../src/sessions/merge.js";
 import { memoryStore, type Store } from "../src/sessions/store.js";
 
 let tmp: string;
@@ -71,6 +72,23 @@ function spy(inner: Store, before?: (name: string, n: number) => Promise<void> |
   return { store, puts };
 }
 
+const mname = () => objectName(key, "_manifest");
+const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+/** Every manifest entry must describe the object it points at. */
+async function consistent(store: Store): Promise<void> {
+  const man = JSON.parse(
+    new TextDecoder().decode(await decrypt(key, (await store.get(mname()))!.data)),
+  ) as Record<string, { name: string; sha256: string; size: number }>;
+  expect(Object.keys(man).length).toBeGreaterThan(0);
+  for (const e of Object.values(man)) {
+    const data = await decrypt(key, (await store.get(e.name))!.data);
+    expect(e.sha256).toBe(sha256(data));
+    expect(e.size).toBe(data.length);
+  }
+}
+
+
 describe("syncRoots", () => {
   it("uploads from A and downloads to B", async () => {
     const store = memoryStore();
@@ -118,50 +136,106 @@ describe("syncRoots", () => {
     expect(rd(jsonl(A))).toBe("l1\nl2\nl3\n");
   });
 
-  it("keeps both sides when transcripts diverge", async () => {
-    const store = memoryStore();
+  it("merges diverged transcripts: both Macs end with the same bytes and all lines", async () => {
+    const inner = memoryStore();
     const A = mac("A");
     const B = mac("B");
     put(jsonl(A), "base\n");
-    await sync(A, store);
-    await sync(B, store);
+    await sync(A, inner);
+    await sync(B, inner);
     put(jsonl(A), "base\nfrom-A\n");
     put(jsonl(B), "base\nfrom-B\n");
-    await sync(A, store);
-    const res = await sync(B, store);
-    const c = res.find((x) => x.kind === "conflict");
-    expect(c).toBeDefined();
-    expect(rd(jsonl(B))).toBe("base\nfrom-B\n"); // local untouched
-    expect(files(B)).toEqual([`${SID}.conflict-B-2026-11-23T15-41-56-123Z.jsonl`]);
-    const copy = path.join(B.dir, PROJ, files(B)[0]!);
-    expect(rd(copy)).toBe("base\nfrom-A\n");
-    expect((c as { savedAs: string }).savedAs).toBe(`.claude/${PROJ}/${files(B)[0]}`);
-    // remote still holds A's content
-    const A2 = mac("A2");
-    await sync(A2, store);
-    expect(rd(jsonl(A2))).toBe("base\nfrom-A\n");
+    await sync(A, inner);
+    const res = await sync(B, inner);
+    const m = res.find((x) => x.kind === "merged");
+    expect(m).toBeDefined();
+    expect(res.some((x) => x.kind === "conflict")).toBe(false);
+    expect(files(B)).toEqual([]);
+    await sync(A, inner);
+    expect(rd(jsonl(A))).toBe(rd(jsonl(B)));
+    const lines = rd(jsonl(A)).split("\n").filter(Boolean);
+    expect(lines.sort()).toEqual(["base", "from-A", "from-B"]);
+    expect(files(A)).toEqual([]);
+    await consistent(inner);
+    // a fresh Mac gets the same file
+    const R = mac("R");
+    await sync(R, inner);
+    expect(rd(jsonl(R))).toBe(rd(jsonl(B)));
+    // second sync on each Mac is idempotent
+    for (const x of [A, B]) {
+      const { store, puts } = spy(inner);
+      const again = await sync(x, store);
+      expect(again.every((r) => r.kind === "same")).toBe(true);
+      expect(puts).toEqual([]);
+    }
   });
 
-  it("does not upload conflict copies or pile up copies on reruns", async () => {
-    const store = memoryStore();
+  it("a merge records state so the merging Mac does no work next time", async () => {
+    const inner = memoryStore();
     const A = mac("A");
     const B = mac("B");
     put(jsonl(A), "base\n");
-    await sync(A, store);
-    await sync(B, store);
-    put(jsonl(A), "base\nA\n");
-    put(jsonl(B), "base\nB\n");
-    await sync(A, store);
-    await sync(B, store);
+    await sync(A, inner);
+    await sync(B, inner);
+    put(jsonl(A), "base\nfrom-A\n");
+    put(jsonl(B), "base\nfrom-B\n");
+    await sync(A, inner);
+    await sync(B, inner); // merges and uploads
+    const { store, puts } = spy(inner);
     const again = await sync(B, store);
-    expect(files(B)).toHaveLength(1);
-    expect(again.find((x) => x.kind === "conflict")).toBeDefined();
-    const mname = objectName(key, "_manifest");
-    const m = JSON.parse(
-      new TextDecoder().decode(await decrypt(key, (await store.get(mname))!.data)),
-    );
-    expect(Object.keys(m).filter((k) => k.includes(".conflict-"))).toEqual([]);
-    expect(existsSync(jsonl(B))).toBe(true);
+    expect(kinds(again)).toEqual([`same:.claude/${PROJ}/${SID}.jsonl`]);
+    expect(puts).toEqual([]);
+  });
+
+  it("dryRun on a diverged transcript writes nothing", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(A), "base\n");
+    await sync(A, inner);
+    await sync(B, inner);
+    put(jsonl(A), "base\nfrom-A\n");
+    put(jsonl(B), "base\nfrom-B\n");
+    await sync(A, inner);
+    const stateB = rd(B.state);
+    const { store, puts } = spy(inner);
+    const res = await sync(B, store, { dryRun: true });
+    expect(res.find((x) => x.kind === "merged")).toBeDefined();
+    expect(puts).toEqual([]);
+    expect(rd(jsonl(B))).toBe("base\nfrom-B\n");
+    expect(rd(B.state)).toBe(stateB);
+  });
+
+  it("a branch switch on one Mac reaches the other and is not re-merged", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    const L = (o: object) => JSON.stringify(o);
+    const base = [
+      L({ uuid: "r", timestamp: "2026-01-01T00:00:00.000Z" }),
+      L({ uuid: "x1", parentUuid: "r", timestamp: "2026-01-01T00:00:01.000Z" }),
+      L({ uuid: "x2", parentUuid: "x1", timestamp: "2026-01-01T00:00:02.000Z" }),
+      L({ uuid: "y1", parentUuid: "r", timestamp: "2026-01-01T00:00:03.000Z" }),
+      L({ uuid: "y2", parentUuid: "y1", timestamp: "2026-01-01T00:00:04.000Z" }),
+    ].join("\n") + "\n";
+    put(jsonl(A), base);
+    await sync(A, inner);
+    await sync(B, inner);
+    const switched = switchBranch(new TextEncoder().encode(base), "x1");
+    expect(Buffer.from(switched).toString()).not.toBe(base);
+    writeFileSync(jsonl(A), switched);
+    const resA = await sync(A, inner);
+    expect(kinds(resA)).toEqual([`upload:.claude/${PROJ}/${SID}.jsonl`]);
+    const resB = await sync(B, inner);
+    expect(kinds(resB)).toEqual([`download:.claude/${PROJ}/${SID}.jsonl`]);
+    expect(readFileSync(jsonl(B))).toEqual(Buffer.from(switched));
+    expect(readFileSync(jsonl(A))).toEqual(Buffer.from(switched));
+    await consistent(inner);
+    for (const x of [A, B]) {
+      const { store, puts } = spy(inner);
+      expect((await sync(x, store)).every((r) => r.kind === "same")).toBe(true);
+      expect(puts).toEqual([]);
+    }
   });
 
   it("memory changed on one side only propagates", async () => {
@@ -368,20 +442,6 @@ describe("syncRoots", () => {
 
   describe("object written, manifest not yet", () => {
     const mname = () => objectName(key, "_manifest");
-    const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
-
-    /** Every manifest entry must describe the object it points at. */
-    async function consistent(store: Store): Promise<void> {
-      const man = JSON.parse(
-        new TextDecoder().decode(await decrypt(key, (await store.get(mname()))!.data)),
-      ) as Record<string, { name: string; sha256: string; size: number }>;
-      expect(Object.keys(man).length).toBeGreaterThan(0);
-      for (const e of Object.values(man)) {
-        const data = await decrypt(key, (await store.get(e.name))!.data);
-        expect(e.sha256).toBe(sha256(data));
-        expect(e.size).toBe(data.length);
-      }
-    }
 
     /** B's upload lands in the bucket but its manifest write fails once. */
     async function bWritesObjectOnly(
@@ -411,18 +471,15 @@ describe("syncRoots", () => {
       await bWritesObjectOnly(inner, B, () => put(jsonl(B), "v1\nfrom-B\n"));
       put(jsonl(A), "v1\nfrom-A\n");
       const resA = await sync(A, inner);
-      expect(resA.some((x) => x.kind === "conflict")).toBe(true);
-      expect(rd(jsonl(A))).toBe("v1\nfrom-A\n");
-      const copy = files(A).map((f) => rd(path.join(A.dir, PROJ, f)));
-      expect(copy).toEqual(["v1\nfrom-B\n"]);
+      expect(resA.some((x) => x.kind === "merged")).toBe(true);
+      expect(files(A)).toEqual([]);
       await sync(B, inner);
-      expect(rd(jsonl(B))).toBe("v1\nfrom-B\n");
       await sync(A, inner);
-      expect(rd(jsonl(A))).toBe("v1\nfrom-A\n");
-      expect(files(A)).toHaveLength(1);
+      expect(rd(jsonl(A))).toBe(rd(jsonl(B)));
+      expect(rd(jsonl(A)).split("\n").filter(Boolean).sort()).toEqual(["from-A", "from-B", "v1"]);
       const remote = mac("R");
       await sync(remote, inner);
-      expect(rd(jsonl(remote))).toBe("v1\nfrom-B\n");
+      expect(rd(jsonl(remote))).toBe(rd(jsonl(A)));
       await consistent(inner);
     });
 

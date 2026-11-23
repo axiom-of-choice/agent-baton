@@ -11,12 +11,14 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { decrypt, encrypt, objectName } from "./crypto.js";
+import { branchesOf, mergeTranscripts, sameLines, type Branch } from "./merge.js";
 import { PreconditionFailed, type Store } from "./store.js";
 
 export type Root = { profile: string; dir: string };
 export type Action =
   | { kind: "upload" | "download" | "same"; rel: string }
-  | { kind: "conflict"; rel: string; savedAs: string };
+  | { kind: "conflict"; rel: string; savedAs: string }
+  | { kind: "merged"; rel: string; branches: number; continuing: Branch };
 
 type Entry = { name: string; sha256: string; size: number };
 type Manifest = Record<string, Entry>;
@@ -208,18 +210,46 @@ export async function syncRoots(o: {
         }
       };
 
+      const putObject = async (
+        data: Uint8Array,
+        cond: { ifMatch?: string; ifNoneMatch?: "*" },
+      ): Promise<void> => {
+        const h = sha(data);
+        const etag = await store.put(name, await encrypt(key, data), cond);
+        newState[rel] = { etag, sha256: h, size: data.length };
+        next[rel] = { name, sha256: h, size: data.length };
+        manifestChanged = true;
+      };
+
       const upload = async (
         cond: { ifMatch?: string; ifNoneMatch?: "*" },
       ): Promise<void> => {
         if (!L) return;
-        const entry: Entry = { name, sha256: L.sha, size: L.data.length };
-        if (!dryRun) {
-          const etag = await store.put(name, await encrypt(key, L.data), cond);
-          newState[rel] = { etag, sha256: L.sha, size: L.data.length };
-          next[rel] = entry;
-          manifestChanged = true;
-        }
+        if (!dryRun) await putObject(L.data, cond);
         record({ kind: "upload", rel });
+      };
+
+      /** True when the local file is still exactly what this run read. */
+      const localUnchanged = (): boolean => {
+        try {
+          return sha(readFileSync(abs)) === L?.sha;
+        } catch {
+          return false;
+        }
+      };
+
+      /** Both sides diverged: both hold the merge afterwards. */
+      const reconcile = async (rd: Uint8Array, rEtag: string): Promise<void> => {
+        if (!L) return;
+        const { merged, branches, continuing } = mergeTranscripts(L.data, rd);
+        if (!dryRun) {
+          // Local file may have grown since it was read; leave everything for the next run.
+          if (!localUnchanged()) return;
+          const mode = statSync(abs).mode & 0o777;
+          writeAtomic(abs, merged, mode);
+          await putObject(merged, { ifMatch: rEtag });
+        }
+        record({ kind: "merged", rel, branches: branches.length, continuing });
       };
 
       const download = (data: Uint8Array, etag: string, entry: Entry): void => {
@@ -323,8 +353,16 @@ export async function syncRoots(o: {
           await upload({ ifMatch: remoteEtag });
         } else if (L.data.length < rd.length && isPrefix(L.data, rd)) {
           download(rd, remoteEtag, entry);
+        } else if (sameLines(L.data, rd)) {
+          // Same lines, other order: a branch switch. Whoever changed since the last
+          // sync wins; if both did, the bucket's order does.
+          if (S !== undefined && !stale && S.sha256 === entry.sha256) {
+            await upload({ ifMatch: remoteEtag });
+          } else {
+            download(rd, remoteEtag, entry);
+          }
         } else {
-          conflict(rd);
+          await reconcile(rd, remoteEtag);
         }
         continue;
       }
