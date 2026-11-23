@@ -96,3 +96,34 @@ The 429 `assistant` line (fields only): `parentUuid, isSidechain, type, uuid, ti
 
 ### 5. Real transcripts in ~/.claude-gcp/projects (read-only)
 The folder holds 1 `.jsonl` file (last modified Aug 2026, entry types: queue-operation, user, attachment, assistant, last-prompt). 0 files have a `"type":"cost-state"` line, so there is no real example; that profile's transcripts predate the entry (or it was never written there). The shape in point 4 comes from the fake-server runs only. Real-account cost values (non-zero models, `hasUnknownModelCost`) are not measured.
+
+## Spike 6: what --resume needs
+
+Setup as in Spike 3 and 4 (claude 2.1.330, temp dir T, `env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_AUTH_TOKEN -u AGENT_SHIM_IDENTITY`, `timeout 60`, `< /dev/null`, `ANTHROPIC_API_KEY=sk-ant-fake`, onboarding flags pre-written in every `<cfg>/.claude.json`). Server 2 (valid Messages response, JSON or SSE) also appended every request body to `<T>/bodies.log` under a `=== REQUEST <path> ===` line; `bodies.log` was emptied before each of steps 2 to 5. A request "has the history" if PELICAN appears in it while the prompt of that run (`what word?`) does not contain it. PELICAN was never in the `system` field. Session id `86421353-...`, `<slug>` = cwd with every non-alphanumeric turned into `-` (Spike 4 rule). Note: claude resolves `/tmp` to `/private/tmp`, so the slug starts `-private-tmp-...`.
+
+### 1. Baseline in cfgA
+`cd <T>/proj; claude -p "remember the word PELICAN"` exit 0, then `claude -p --continue "what word?"` exit 0 (both print `hello from fake`). One session file, 30 lines. bodies.log: 2 requests, 2 lines with PELICAN (one per request; the second one is the history). Files and folders changed or created in cfgA (relative, `find -newer` a mark taken after seeding `.claude.json`):
+- `.claude.json` (rewritten by claude)
+- `backups/` and `backups/.claude.json.backup.<epoch-ms>`
+- `plugins/`, `plugins/store/`, `plugins/store/cc-plugin-agents-md_builtin-<hash>.json`
+- `projects/<slug>/`, `projects/<slug>/<session>.jsonl`, `projects/<slug>/memory/` (empty dir)
+- `sessions/` (empty dir)
+Only the `.jsonl` carries the conversation.
+
+### 2. cfgB: onboarding only, plus the `.jsonl`
+Copied only `projects/<slug>/<session>.jsonl`. `claude -p --resume <session> "what word?"` from `<T>/proj`: exit 0, stdout `hello from fake`. It starts, and the request body (1 request) contains PELICAN in an earlier user turn followed by the earlier assistant turn, then `what word?`. The same file grew from 30 to 37 lines (appended; no second session file).
+
+### 3. cfgB3: the `.jsonl` plus everything else that changed in step 1
+Copied the plugins store, the empty `memory/` dir (not `backups/`, `sessions/` or `.claude.json`, which stays the seeded one). Same result as step 2: exit 0, 1 request, PELICAN present, file 30 to 37 lines. No difference found; the extra files are not needed for `--resume`.
+
+### 4. cfgB4: other folder (`<T>/proj2`)
+Transcript placed under the `proj2` slug, run from `<T>/proj2`: exit 0, PELICAN present in the 1 request. The file stayed under the `proj2` slug (30 to 39 lines; no file created under the `proj` slug). So `--resume` works after a folder change as long as the file is under the slug of the cwd where it runs. Not tested: the transcript left under the old slug while running from `proj2` (the plan asked for the slug of `proj2`), and whether the `cwd` field inside old entries matters.
+
+### 5. cfgC: `projects` symlink
+`<T>/cfgC/projects -> <T>/shared/projects` (transcript inside `shared`), run from `<T>/proj`: exit 0, PELICAN present in the 1 request. `cfgC/projects` is still a symlink afterward and the same `.jsonl` in `shared` grew from 30 to 37 lines; `shared/projects/<slug>/memory/` was created. Writes land in `shared`.
+
+### Not measured
+- Interactive `--resume` / `/resume` picker (only `-p --resume <id>`).
+- Transcripts with tool calls, attachments or sidechains; very long sessions.
+- Two Macs using one shared folder at the same time (no concurrent writers tested).
+- A `projects/<slug>/` with several session files, or `--continue` choosing by mtime across a synced folder.
