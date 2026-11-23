@@ -93,4 +93,42 @@ describe("ConfigSchema", () => {
     expect(() => ClientSchema.parse({ ...base, devices: { laptop: { dirs: [] } } })).toThrow();
     expect(() => ClientSchema.parse({ ...base, devices: { laptop: {} } })).toThrow();
   });
+
+  describe("sessions block", () => {
+    const base = { source: "~/notes", clientsDir: "clients" };
+    const bucket = { endpoint: "https://acc.r2.cloudflarestorage.com", name: "baton-sessions" };
+
+    it("is optional", () => {
+      expect(ConfigSchema.parse(base).sessions).toBeUndefined();
+    });
+
+    it("defaults to bucket mode with the R2 path defaults", () => {
+      const c = ConfigSchema.parse({ ...base, sessions: { bucket } });
+      expect(c.sessions?.mode).toBe("bucket");
+      expect(c.sessions?.bucket).toEqual({
+        ...bucket,
+        region: "auto",
+        credentialsFile: "~/.config/baton/r2-credentials",
+        keyFile: "~/.config/baton/sessions.key",
+      });
+    });
+
+    it("rejects bucket mode without a bucket block", () => {
+      expect(() => ConfigSchema.parse({ ...base, sessions: { mode: "bucket" } })).toThrow(/sessions\.bucket is missing/);
+    });
+
+    it("accepts syncthing mode without a bucket block and defaults the folder", () => {
+      const c = ConfigSchema.parse({ ...base, sessions: { mode: "syncthing" } });
+      expect(c.sessions?.mode).toBe("syncthing");
+      expect(c.sessions?.syncthing).toEqual({ folder: "~/agent-sync" });
+    });
+
+    it("rejects a bucket endpoint that is not a URL", () => {
+      expect(() => ConfigSchema.parse({ ...base, sessions: { bucket: { ...bucket, endpoint: "acc.r2" } } })).toThrow();
+    });
+
+    it("rejects unknown keys inside sessions", () => {
+      expect(() => ConfigSchema.parse({ ...base, sessions: { bucket, extra: 1 } })).toThrow();
+    });
+  });
 });

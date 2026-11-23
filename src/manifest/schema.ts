@@ -6,6 +6,24 @@ export const ConfigSchema = z.object({
   skillsDir: z.string().min(1).default("skills"),
   stateDir: z.string().min(1).default("~/.local/state/baton"),
   agentShimBin: z.string().min(1).default("agent-shim"),
+  sessions: z.object({
+    mode: z.enum(["bucket", "syncthing"]).default("bucket"),
+    bucket: z.object({
+      endpoint: z.string().url(),
+      name: z.string().min(1),
+      region: z.string().default("auto"),
+      credentialsFile: z.string().default("~/.config/baton/r2-credentials"),
+      keyFile: z.string().default("~/.config/baton/sessions.key"),
+    }).strict().optional(),
+    // prefault parses {} through the schema, so the folder default applies when the block is absent.
+    syncthing: z.object({
+      folder: z.string().default("~/agent-sync"),
+    }).strict().prefault({}),
+  }).strict().superRefine((s, ctx) => {
+    if (s.mode === "bucket" && !s.bucket) {
+      ctx.addIssue({ code: "custom", path: ["bucket"], message: "sessions.mode is bucket but sessions.bucket is missing" });
+    }
+  }).optional(),
 }).strict();
 
 const Account = z.union([
