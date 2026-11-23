@@ -121,4 +121,12 @@ describe("import-sessions", () => {
     const out = await req({ client: "nope" });
     expect(out.exitCode).toBe(1);
   });
+
+  it("names a memory folder named exactly after the client dir even without sessions", async () => {
+    const f = projectDirName(proj);
+    mkdirSync(join(oldCfg, "projects", f, "memory"), { recursive: true });
+    writeFileSync(join(oldCfg, "projects", f, "memory", "x.md"), "x");
+    const out = await req();
+    expect(out.lines.at(-1)).toBe(`[memory] run: claude-share-memory ${proj}`);
+  });
 });

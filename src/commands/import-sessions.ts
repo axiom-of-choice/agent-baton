@@ -101,6 +101,8 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
     } catch {
       continue;
     }
+    // A folder named exactly after a client dir is that dir, so it needs no session to confirm it.
+    const exactDir = dirs.find((d) => projectDirName(d) === folder);
     let projectCwd: string | undefined;
     for (const name of names) {
       const src = path.join(srcDir, name);
@@ -131,8 +133,9 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
       fs.copyFileSync(src, target, fs.constants.COPYFILE_EXCL);
       lines.push(`[copied] ${label}`);
     }
-    if (projectCwd && hasFiles(path.join(srcDir, "memory"))) {
-      memory.push(`[memory] run: claude-share-memory ${projectCwd}`);
+    const memoryPath = exactDir ?? projectCwd;
+    if (memoryPath && hasFiles(path.join(srcDir, "memory"))) {
+      memory.push(`[memory] run: claude-share-memory ${memoryPath}`);
     }
   }
 
