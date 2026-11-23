@@ -1,0 +1,207 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runSessions, type SessionsRequest } from "../src/commands/sessions.js";
+import { memoryStore, type Store } from "../src/sessions/store.js";
+
+let home: string, state: string, cfg: string;
+const NOW = () => new Date("2026-11-23T15:41:56.123Z");
+
+const put = (p: string, s: string) => {
+  mkdirSync(path.dirname(p), { recursive: true });
+  writeFileSync(p, s);
+};
+
+function writeConfig(sessionsYaml: string, clients: unknown[] = []) {
+  put(cfg, `source: ${home}\nclientsDir: clients\nstateDir: ${state}\n${sessionsYaml}`);
+  put(path.join(state, "clients.json"), JSON.stringify(clients));
+}
+const BUCKET = `sessions:\n  mode: bucket\n  bucket:\n    endpoint: https://x.example.com\n    name: b\n    credentialsFile: ${"${H}"}/creds\n    keyFile: ${"${H}"}/sessions.key\n`;
+const bucketYaml = () => BUCKET.replaceAll("${H}", home);
+
+function writeCreds(mode = 0o600) {
+  put(path.join(home, "creds"), "R2_ACCESS_KEY_ID=a\nR2_SECRET_ACCESS_KEY=s\n");
+  chmodSync(path.join(home, "creds"), mode);
+}
+
+function run(sub: SessionsRequest["sub"], extra: Partial<SessionsRequest> = {}, store: Store = memoryStore()) {
+  return runSessions({
+    sub,
+    home,
+    env: { BATON_DEVICE: "mac-a" },
+    configPath: cfg,
+    makeStore: () => store,
+    now: NOW,
+    ...extra,
+  });
+}
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(path.join(tmpdir(), "baton-sessions-")));
+  state = path.join(home, "state");
+  cfg = path.join(home, "config.yaml");
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+describe("init", () => {
+  it("writes a 600 key, prints the path, and never overwrites", async () => {
+    writeConfig(bucketYaml());
+    const first = await run("init");
+    const keyFile = path.join(home, "sessions.key");
+    expect(first.exitCode).toBe(0);
+    expect(first.lines).toEqual([keyFile, "copy this file to the other Mac; without it the bucket cannot be read"]);
+    expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+    const before = readFileSync(keyFile, "utf8");
+    expect(before.startsWith("AGE-SECRET-KEY-")).toBe(true);
+    const second = await run("init");
+    expect(second.exitCode).toBe(0);
+    expect(readFileSync(keyFile, "utf8")).toBe(before);
+  });
+
+  it("fails without sessions.bucket", async () => {
+    writeConfig("sessions:\n  mode: syncthing\n");
+    const r = await run("init");
+    expect(r.exitCode).toBe(1);
+    expect(r.lines).toEqual(["sessions.bucket is missing in the config; set it to use bucket mode"]);
+  });
+});
+
+describe("sync", () => {
+  it("syncthing mode does nothing and exits 0", async () => {
+    writeConfig("sessions:\n  mode: syncthing\n");
+    expect(await run("sync")).toEqual({ lines: ["sessions mode is syncthing; nothing to do"], exitCode: 0 });
+  });
+
+  it("fails when the key file is missing", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    const r = await run("sync");
+    expect(r.exitCode).toBe(1);
+    expect(r.lines).toEqual([`no key file at ${path.join(home, "sessions.key")}; run baton sessions init`]);
+  });
+
+  it("fails on a key file that is not 600", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    chmodSync(path.join(home, "sessions.key"), 0o644);
+    const r = await run("sync");
+    expect(r.exitCode).toBe(1);
+    expect(r.lines[0]).toMatch(/permissions 600/);
+  });
+
+  it("fails on missing or loose credentials", async () => {
+    writeConfig(bucketYaml());
+    await run("init");
+    let r = await run("sync");
+    expect(r.exitCode).toBe(1);
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0]).toMatch(/^cannot read credentials file/);
+    writeCreds(0o644);
+    r = await run("sync");
+    expect(r.exitCode).toBe(1);
+    expect(r.lines[0]).toMatch(/permissions 600/);
+  });
+
+  it("syncs two profiles (deduped, existing only) through the injected store", async () => {
+    const gcp = path.join(home, ".claude-gcp");
+    const clients = [
+      { client: "c", dirs: [], agents: ["claude"], accounts: [
+        { kind: "profile", configDir: gcp },
+        { kind: "profile", configDir: path.join(home, ".claude") },
+        { kind: "profile", configDir: path.join(home, ".claude-missing") },
+        { kind: "subscription", identity: "x" },
+      ] },
+    ];
+    writeConfig(bucketYaml(), clients);
+    writeCreds();
+    await run("init");
+    put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
+    put(path.join(gcp, "projects", "p2", "b.jsonl"), "two\n");
+    // a symlinked alias of an existing root must be deduped by realpath
+    symlinkSync(path.join(home, ".claude"), path.join(home, ".claude-alias"));
+    clients[0]!.accounts.push({ kind: "profile", configDir: path.join(home, ".claude-alias") } as never);
+    writeConfig(bucketYaml(), clients);
+
+    const store = memoryStore();
+    const r = await run("sync", {}, store);
+    expect(r.exitCode).toBe(0);
+    expect(r.lines.filter((l) => l.startsWith("[upload]")).sort()).toEqual([
+      "[upload] .claude-gcp/p2/b.jsonl",
+      "[upload] .claude/p1/a.jsonl",
+    ]);
+    expect(r.lines.at(-1)).toBe("2 uploaded, 0 downloaded, 0 conflicts, 0 unchanged");
+    expect((await store.list("")).length).toBeGreaterThan(0);
+    expect(existsSync(path.join(state, "sessions-state.json"))).toBe(true);
+  });
+
+  it("--dry-run writes nothing and --quiet hides uploads", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
+    const store = memoryStore();
+    const dry = await run("sync", { dryRun: true }, store);
+    expect(dry.lines).toEqual(["[upload] .claude/p1/a.jsonl", "dry run: 1 uploaded, 0 downloaded, 0 conflicts, 0 unchanged"]);
+    expect(await store.list("")).toEqual([]);
+    expect(existsSync(path.join(state, "sessions-state.json"))).toBe(false);
+    expect((await run("sync", { quiet: true }, store)).lines).toEqual([]);
+  });
+
+  it("prints conflicts even with --quiet", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    const file = path.join(home, ".claude", "projects", "p1", "a.jsonl");
+    put(file, "base\n");
+    const store = memoryStore();
+    await run("sync", {}, store);
+    // another device uploads a diverging version through a second home state
+    const state2 = path.join(home, "state-b");
+    const other = path.join(home, "b-claude", "projects", "p1", "a.jsonl");
+    put(other, "base\nremote\n");
+    const { syncRoots } = await import("../src/sessions/engine.js");
+    await syncRoots({
+      roots: [{ profile: ".claude", dir: path.join(home, "b-claude", "projects") }],
+      store,
+      key: readFileSync(path.join(home, "sessions.key"), "utf8").trim(),
+      device: "mac-b",
+      stateFile: path.join(state2, "sessions-state.json"),
+      dryRun: false,
+      nowIso: "2026-11-23T15:50:00.000Z",
+    });
+    put(file, "base\nlocal\n");
+    const r = await run("sync", { quiet: true }, store);
+    expect(r.exitCode).toBe(0);
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0]).toMatch(/^\[conflict\] \.claude\/p1\/a\.jsonl -> /);
+  });
+});
+
+describe("status", () => {
+  it("shows mode, roots, local count and manifest count", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
+    put(path.join(home, ".claude", "projects", "p1", "notes.txt"), "ignored\n");
+    let r = await run("status");
+    expect(r.lines).toEqual([
+      "mode: bucket",
+      `root: .claude ${path.join(home, ".claude", "projects")} (1 local files)`,
+      "in manifest: 0",
+      "last sync: never",
+    ]);
+    await run("sync");
+    r = await run("status");
+    expect(r.lines).toContain("in manifest: 1");
+    expect(r.lines.at(-1)).toMatch(/^last sync: 20\d\d-/);
+  });
+
+  it("reports a missing config as one line with exit 1", async () => {
+    const r = await run("status");
+    expect(r.exitCode).toBe(1);
+    expect(r.lines).toHaveLength(1);
+  });
+});

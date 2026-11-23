@@ -8,6 +8,8 @@ import { Command, InvalidArgumentError, Option } from "commander";
 import { deviceName } from "./device.js";
 import { type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
 import { importSessions } from "./commands/import-sessions.js";
+import { runSessions, type StoreOptions } from "./commands/sessions.js";
+import type { Store } from "./sessions/store.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
 import { renderStopped } from "./handoff/render.js";
@@ -21,6 +23,8 @@ export type CliDeps = {
   makeRunner: (bin: string) => Runner;
   spawn: SpawnFn;
   stdin: () => Promise<string>;
+  makeStore?: (o: StoreOptions) => Store;
+  now?: () => Date;
 };
 
 function defaultDeps(): CliDeps {
@@ -146,6 +150,36 @@ function addImportSessionsCommand(program: Command, deps: CliDeps): void {
     });
 }
 
+function addSessionsCommand(program: Command, deps: CliDeps): void {
+  const sessions = program.command("sessions").description("sync Claude session transcripts between Macs through an encrypted bucket");
+  const add = (name: string, description: string, withFlags: boolean) => {
+    const cmd = sessions
+      .command(name)
+      .description(description)
+      .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)");
+    if (withFlags) {
+      cmd.option("--dry-run", "show what would change, without writing").option("--quiet", "print only conflicts and errors");
+    }
+    cmd.action(async (opts: { config?: string; dryRun?: boolean; quiet?: boolean }) => {
+      const out = await runSessions({
+        sub: name as "init" | "sync" | "status",
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        dryRun: opts.dryRun,
+        quiet: opts.quiet,
+        makeStore: deps.makeStore,
+        now: deps.now,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  };
+  add("init", "create the age key for the bucket (never overwrites)", false);
+  add("sync", "upload and download session transcripts", true);
+  add("status", "show mode, roots and counts", false);
+}
+
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
@@ -160,6 +194,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);
   addHandoffCommand(program, deps);
   addImportSessionsCommand(program, deps);
+  addSessionsCommand(program, deps);
   return program;
 }
 
