@@ -86,6 +86,15 @@ describe("which", () => {
     expect(out.lines[2]).toContain(`'["--settings","{\\"enabledMcpjsonServers\\":[\\"betterstack-alpha\\"]}"]'`);
   });
 
+  it("matches a client whose dir is a symlink to the real cwd folder", async () => {
+    const link = path.join(home, "alpha-link");
+    fs.symlinkSync(path.join(home, "alpha"), link);
+    writeClients([{ ...alpha(), dirs: [link] }]);
+    const out = await which(req());
+    expect(out.exitCode).toBe(0);
+    expect(out.lines[0]).toBe("client: alpha");
+  });
+
   it("exits 1 when no client owns the directory", async () => {
     writeClients([{ ...alpha(), dirs: [path.join(home, "other")] }]);
     const out = await which(req());

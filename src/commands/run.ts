@@ -8,7 +8,7 @@ import { buildLaunch, type Launch } from "../launch/build.js";
 import { chooseAccount } from "../launch/choose.js";
 import { resolveClient } from "../launch/resolve.js";
 import { type Config, ConfigSchema } from "../manifest/schema.js";
-import { resolvePath } from "../paths.js";
+import { canonicalPath, resolvePath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
 import { resolveConfigPath } from "./sync.js";
 
@@ -63,7 +63,7 @@ export async function prepareLaunch(req: LaunchRequest): Promise<Prepared> {
   }
 
   const cwd = fs.realpathSync(req.cwd);
-  const client = resolveClient(cwd, clients);
+  const client = resolveClient(cwd, clients.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
   if (!client) return fail([`no client for ${cwd}`], 1);
 
   try {

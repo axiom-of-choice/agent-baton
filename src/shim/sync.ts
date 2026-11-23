@@ -1,3 +1,4 @@
+import { canonicalPath } from "../paths.js";
 import type { ShimOp } from "../compile/types.js";
 import type { Runner } from "./runner.js";
 
@@ -40,7 +41,7 @@ async function readState(runner: Runner, errors: string[]): Promise<State> {
   const pools = await readList(runner, "pool", errors);
   return {
     profiles: profiles && new Map(profiles.map((p: any) => [p.name, { categories: p.categories ?? {}, entries: p.entries ?? {} }])),
-    rules: rules && new Map(rules.map((r: any) => [r.path, r.configProfile])),
+    rules: rules && new Map(rules.map((r: any) => [canonicalPath(r.path), r.configProfile])),
     pools: pools && new Map(pools.map((p: any) => [p.name, p])),
   };
 }
@@ -110,7 +111,7 @@ export async function syncShim(ops: ShimOp[], runner: Runner, opts: { check: boo
       await exec(cmds);
     } else if (op.kind === "rule") {
       if (!state.rules) continue;
-      const cur = state.rules.get(op.path);
+      const cur = state.rules.get(canonicalPath(op.path));
       if (cur === op.profile) continue;
       await exec([["rule", cur === undefined ? "add" : "set", op.path, "--config-profile", op.profile]]);
     } else if (op.kind === "pool") {

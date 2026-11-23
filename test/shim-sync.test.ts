@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ShimOp } from "../src/compile/types.js";
 import { fakeRunner, type RunResult } from "../src/shim/runner.js";
@@ -107,5 +109,24 @@ describe("syncShim", () => {
     const rep = await syncShim(ops, r, { check: false });
     expect(rep.errors).toEqual(["pool list --json: nope"]);
     expect(r.calls.some((c) => c[0] === "pool" && c[1] === "add")).toBe(false);
+  });
+});
+
+describe("syncShim symlinked rule paths", () => {
+  it("a rule listed under the real path matches an op using the symlink path", async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "baton-shim-")));
+    try {
+      const realDir = path.join(root, "real");
+      const link = path.join(root, "link");
+      mkdirSync(realDir);
+      symlinkSync(realDir, link);
+      const list = JSON.stringify([{ path: realDir, configProfile: "p1" }]);
+      const r = fakeRunner({ ...empty, "rule list --json": ok(list) });
+      const rep = await syncShim([{ kind: "rule", path: link, profile: "p1" }], r, { check: true });
+      expect(rep.drift).toEqual([]);
+      expect(rep.errors).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
