@@ -51,7 +51,7 @@ function readMcp(file: string): { mcpServers: Record<string, McpServer> } {
   return { mcpServers: servers as Record<string, McpServer> };
 }
 
-export function loadInput(opts: { configPath: string; home: string }): LoadedInput {
+export function loadInput(opts: { configPath: string; home: string; device: string }): LoadedInput {
   const { home } = opts;
   const config = readYaml(opts.configPath, ConfigSchema);
   const source = resolvePath(config.source, { home, source: home });
@@ -84,6 +84,7 @@ export function loadInput(opts: { configPath: string; home: string }): LoadedInp
     config,
     clients,
     home,
+    device: opts.device,
     skillsAvailable: listSkills(skillsDir),
     mcpFiles,
     clientFiles,

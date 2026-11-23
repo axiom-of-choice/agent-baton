@@ -1,5 +1,6 @@
 import path from "node:path";
 import { resolvePath } from "../paths.js";
+import type { Client } from "../manifest/schema.js";
 import type { CompileInput } from "./types.js";
 
 export class CompileError extends Error {
@@ -7,6 +8,10 @@ export class CompileError extends Error {
     super(problems.join("\n"));
     this.name = "CompileError";
   }
+}
+
+export function clientDirs(c: Client, device: string): string[] {
+  return c.devices?.[device]?.dirs ?? c.dirs;
 }
 
 export type ValidateInput = CompileInput & { clientFiles?: Record<string, string> };
@@ -17,7 +22,7 @@ function overlaps(a: string, b: string): boolean {
 }
 
 export function validate(input: ValidateInput): void {
-  const { config, home, skillsAvailable, mcpFiles, clientFiles } = input;
+  const { config, home, device, skillsAvailable, mcpFiles, clientFiles } = input;
   const ctx = { home, source: resolvePath(config.source, { home, source: home }) };
   const clients = [...input.clients].sort((a, b) => a.client.localeCompare(b.client));
   const problems: string[] = [];
@@ -53,8 +58,8 @@ export function validate(input: ValidateInput): void {
     for (let j = i + 1; j < clients.length; j++) {
       const c1 = clients[i]!;
       const c2 = clients[j]!;
-      for (const d1 of c1.dirs.map((d) => resolvePath(d, ctx))) {
-        if (c2.dirs.some((d2) => overlaps(d1, resolvePath(d2, ctx)))) {
+      for (const d1 of clientDirs(c1, device).map((d) => resolvePath(d, ctx))) {
+        if (clientDirs(c2, device).some((d2) => overlaps(d1, resolvePath(d2, ctx)))) {
           problems.push(`dir "${d1}" is claimed by "${c1.client}" and "${c2.client}"`);
         }
       }

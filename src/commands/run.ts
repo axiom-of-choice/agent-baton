@@ -1,7 +1,6 @@
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import readline from "node:readline/promises";
 import type { ResolvedAccount, ResolvedClient } from "../compile/types.js";
 import { buildLaunch, type Launch } from "../launch/build.js";
 import { type AccountOption, type Decision, decideAccount, pickWithoutProbe } from "../launch/choose.js";
@@ -10,6 +9,7 @@ import { resolveClient } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
 import { loadClients } from "./clients.js";
+import { realAsk, realIsTTY } from "../terminal.js";
 import { resolveConfigPath } from "./sync.js";
 
 export type Agent = "claude" | "opencode";
@@ -29,15 +29,6 @@ export type LaunchRequest = {
   isTTY?: boolean;
   ask?: (prompt: string) => Promise<string>;
   spend?: (configDir: string) => Spend;
-};
-
-const realAsk = async (prompt: string): Promise<string> => {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    return await rl.question(prompt);
-  } finally {
-    rl.close();
-  }
 };
 
 export type Prepared =
@@ -129,7 +120,7 @@ async function askUser(
   stderr: { write: (s: string) => unknown },
 ): Promise<Chosen> {
   const stop = (lines: string[]): Chosen => ({ stop: fail(lines, 1) });
-  const isTTY = req.isTTY ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const isTTY = req.isTTY ?? realIsTTY();
   if (!isTTY) return stop([d.reason, ...optionLines(d.options), "no terminal to ask; pass --account <n>"]);
 
   const ask = req.ask ?? realAsk;

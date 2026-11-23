@@ -32,6 +32,7 @@ export type CompileInput = {
   config: Config; // ya parseada
   clients: Client[]; // ya parseados
   home: string;
+  device: string; // minúsculas; elige devices[device].dirs
   skillsAvailable: string[]; // nombres de carpeta en skillsDir
   mcpFiles: Record<string, { mcpServers: Record<string, McpServer> }>; // clave = ruta absoluta
 };

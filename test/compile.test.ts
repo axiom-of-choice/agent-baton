@@ -15,6 +15,7 @@ function input(clients: unknown[], extra: Partial<CompileInput> = {}): CompileIn
     config,
     clients: clients.map((c) => ClientSchema.parse(c)),
     home: "/h",
+    device: "laptop",
     skillsAvailable: ["a", "b"],
     mcpFiles: {},
     ...extra,
@@ -147,5 +148,16 @@ describe("compile", () => {
       ),
     );
     expect(plan).toMatchSnapshot();
+  });
+
+  it("devices replaces dirs only for its own device", () => {
+    const c = { ...minimal, instructions: ["/i.md"], devices: { laptop: { dirs: ["/l/acme"] } } };
+    const onLaptop = compile(input([c]));
+    expect(onLaptop.clients[0]!.dirs).toEqual(["/l/acme"]);
+    expect(onLaptop.files).toContainEqual({ kind: "symlink", path: "/l/acme/CLAUDE.md", target: "/h/state/acme/CLAUDE.md" });
+    expect(onLaptop.shim).toContainEqual({ kind: "rule", path: "/l/acme", profile: "baton-acme" });
+    expect(JSON.parse((onLaptop.files.at(-1) as { content: string }).content)[0].dirs).toEqual(["/l/acme"]);
+    const elsewhere = compile(input([c], { device: "desktop" }));
+    expect(elsewhere.clients[0]!.dirs).toEqual(["/w/acme"]);
   });
 });

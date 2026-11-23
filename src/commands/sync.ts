@@ -1,12 +1,15 @@
+import fs from "node:fs";
 import path from "node:path";
-import { applyFiles } from "../apply/files.js";
+import { applyFiles, isUnder } from "../apply/files.js";
 import { compile } from "../compile/compile.js";
-import type { Plan, ShimOp } from "../compile/types.js";
+import type { FileOp, Plan, ShimOp } from "../compile/types.js";
 import { CompileError } from "../compile/validate.js";
+import { deviceName } from "../device.js";
 import { loadInput } from "../manifest/load.js";
 import { resolvePath } from "../paths.js";
 import { realRunner, type Runner } from "../shim/runner.js";
 import { syncShim } from "../shim/sync.js";
+import { realAsk, realIsTTY } from "../terminal.js";
 
 export type Mode = "sync" | "check";
 
@@ -15,6 +18,10 @@ export type RunOptions = {
   configPath: string;
   home: string;
   makeRunner?: (bin: string) => Runner;
+  // Injected in tests; defaults read the environment and the real terminal.
+  device?: string;
+  isTTY?: boolean;
+  ask?: (prompt: string) => Promise<string>;
 };
 
 export type RunOutcome = { lines: string[]; exitCode: number };
@@ -45,6 +52,37 @@ export function dropMissingIdentities(
   return { ops, missing: [...missing] };
 }
 
+// Checks each client folder. In sync a missing one is created if the user says so; otherwise
+// (or in check) it is reported, and the file ops inside it are dropped.
+async function checkDirs(
+  plan: Plan,
+  opts: { check: boolean; isTTY: boolean; ask: (prompt: string) => Promise<string> },
+): Promise<{ lines: string[]; files: FileOp[]; missing: number }> {
+  const lines: string[] = [];
+  const skipped: string[] = [];
+  let missing = 0;
+  const seen = new Set<string>();
+  for (const c of plan.clients) {
+    for (const dir of c.dirs) {
+      if (seen.has(dir) || fs.existsSync(dir)) continue;
+      seen.add(dir);
+      if (opts.check) {
+        lines.push(`[missing dir] ${dir}`);
+        missing++;
+        skipped.push(dir);
+      } else if (opts.isTTY && /^y(es)?$/i.test((await opts.ask(`create ${dir} for client ${c.client}? [y/N] `)).trim())) {
+        fs.mkdirSync(dir, { recursive: true });
+        lines.push(`[created dir] ${dir}`);
+      } else {
+        lines.push(`[skipped] ${dir}: does not exist`);
+        skipped.push(dir);
+      }
+    }
+  }
+  const files = plan.files.filter((op) => !skipped.some((d) => isUnder(op.path, d)));
+  return { lines, files, missing };
+}
+
 async function listIdentities(runner: Runner): Promise<{ names: Set<string> } | { error: string }> {
   const res = await runner.run(["identity", "list", "--json"]);
   if (res.code !== 0) return { error: `identity list --json: ${res.stderr}` };
@@ -64,7 +102,7 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
   let bin: string;
   let stateDir: string;
   try {
-    const input = loadInput({ configPath: opts.configPath, home });
+    const input = loadInput({ configPath: opts.configPath, home, device: opts.device ?? deviceName(process.env) });
     plan = compile(input);
     bin = input.config.agentShimBin;
     const source = resolvePath(input.config.source, { home, source: home });
@@ -77,7 +115,13 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
   }
 
   const lines: string[] = [];
-  const files = applyFiles(plan.files, { check, stateDir });
+  const dirs = await checkDirs(plan, {
+    check,
+    isTTY: opts.isTTY ?? realIsTTY(),
+    ask: opts.ask ?? realAsk,
+  });
+  lines.push(...dirs.lines);
+  const files = applyFiles(dirs.files, { check, stateDir });
   for (const p of files.created) lines.push(`[${check ? "would create" : "created"}] ${p}`);
   for (const p of files.updated) lines.push(`[${check ? "would update" : "updated"}] ${p}`);
   for (const c of files.conflicts) lines.push(`[conflict] ${c.path}: ${c.reason}`);
@@ -107,7 +151,7 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
   for (const e of errors) lines.push(`[error] ${e}`);
 
   const exitCode = check
-    ? files.conflicts.length + drift.length + errors.length + missing.length > 0 ? 1 : 0
+    ? files.conflicts.length + drift.length + errors.length + missing.length + dirs.missing > 0 ? 1 : 0
     : files.conflicts.length + errors.length > 0 ? 1 : 0;
   return { lines, exitCode };
 }

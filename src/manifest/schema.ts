@@ -22,6 +22,12 @@ const Account = z.union([
 export const ClientSchema = z.object({
   client: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
   dirs: z.array(z.string().min(1)).min(1),
+  devices: z
+    .record(
+      z.string().regex(/^[^A-Z]+$/, "device names must be lowercase"),
+      z.object({ dirs: z.array(z.string().min(1)).min(1) }).strict(),
+    )
+    .optional(),
   instructions: z.array(z.string().min(1)).default([]),
   skills: z.union([z.literal("all"), z.array(z.string().min(1))]).default("all"),
   mcp: z.object({

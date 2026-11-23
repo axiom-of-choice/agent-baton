@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
 import { Command, InvalidArgumentError, Option } from "commander";
+import { deviceName } from "./device.js";
 import { type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
@@ -125,6 +126,10 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
   program.name("baton").description("Per-client profiles for Claude Code and opencode").version(VERSION);
+  program
+    .command("device")
+    .description("print the device name used to pick per-device folders")
+    .action(() => console.log(deviceName(deps.env)));
   addApplyCommand(program, "sync", "sync", "apply the manifests: write files and configure agent-shim");
   addApplyCommand(program, "check", "check", "report what sync would change, without changing anything");
   addLaunchCommand(program, "run", "launch the agent for the client that owns this directory", deps, true);

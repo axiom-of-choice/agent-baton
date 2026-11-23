@@ -20,7 +20,7 @@ function lstatOrNull(p: string): fs.Stats | null {
   }
 }
 
-function isUnder(file: string, dir: string): boolean {
+export function isUnder(file: string, dir: string): boolean {
   const rel = path.relative(path.resolve(dir), path.resolve(file));
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }

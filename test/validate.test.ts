@@ -9,6 +9,7 @@ function mk(clients: unknown[], extra: Partial<ValidateInput> = {}): ValidateInp
     config,
     clients: clients.map((c) => ClientSchema.parse(c)),
     home: "/h",
+    device: "laptop",
     skillsAvailable: ["a"],
     mcpFiles: {},
     ...extra,
@@ -79,5 +80,15 @@ describe("validate", () => {
     const p = problems(mk([base("a", { skills: ["zzz"], mcp: { file: "/m.json" } })]));
     expect(p).toContain('client "a": skill "zzz" not found in skillsDir');
     expect(p).toContain('client "a": mcp file /m.json not loaded');
+  });
+
+  it("dir conflicts use the dirs resolved for the device", () => {
+    const a = base("a", { devices: { laptop: { dirs: ["/l/shared"] } } });
+    const b = base("b", { dirs: ["/l/shared/x"] });
+    expect(problems(mk([a, b]))).toEqual(['dir "/l/shared" is claimed by "a" and "b"']);
+    expect(problems(mk([a, b], { device: "desktop" }))).toEqual([]);
+    const c = base("c", { dirs: ["/w/a"] });
+    expect(problems(mk([base("a"), c]))).toHaveLength(1);
+    expect(problems(mk([a, c]))).toEqual([]);
   });
 });

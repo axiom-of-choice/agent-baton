@@ -83,4 +83,14 @@ describe("ConfigSchema", () => {
     expect(c.stateDir).toBe("~/.local/state/baton");
     expect(c.agentShimBin).toBe("agent-shim");
   });
+
+  it("accepts devices with lowercase names and at least one dir", () => {
+    const base = { client: "v", dirs: ["~/v"], accounts: [{ subscription: "v" }] };
+    const c = ClientSchema.parse({ ...base, devices: { laptop: { dirs: ["~/l"] } } });
+    expect(c.devices).toEqual({ laptop: { dirs: ["~/l"] } });
+    expect(ClientSchema.parse(base).devices).toBeUndefined();
+    expect(() => ClientSchema.parse({ ...base, devices: { Laptop: { dirs: ["~/l"] } } })).toThrow();
+    expect(() => ClientSchema.parse({ ...base, devices: { laptop: { dirs: [] } } })).toThrow();
+    expect(() => ClientSchema.parse({ ...base, devices: { laptop: {} } })).toThrow();
+  });
 });

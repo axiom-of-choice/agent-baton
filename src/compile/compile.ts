@@ -2,7 +2,7 @@ import path from "node:path";
 import { resolvePath } from "../paths.js";
 import { toOpencodeMcp } from "./opencode.js";
 import type { FileOp, Plan, ResolvedAccount, ResolvedClient, ShimOp } from "./types.js";
-import { validate, type ValidateInput } from "./validate.js";
+import { clientDirs, validate, type ValidateInput } from "./validate.js";
 
 export function compile(input: ValidateInput): Plan {
   validate(input);
@@ -21,7 +21,7 @@ export function compile(input: ValidateInput): Plan {
 
   const clients = [...input.clients].sort((a, b) => a.client.localeCompare(b.client));
   for (const c of clients) {
-    const dirs = c.dirs.map((d) => resolvePath(d, ctx));
+    const dirs = clientDirs(c, input.device).map((d) => resolvePath(d, ctx));
     const clientState = path.join(stateDir, c.client);
     const instructions = c.instructions.map((p) => resolvePath(p, ctx));
 

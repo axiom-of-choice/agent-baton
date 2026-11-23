@@ -27,7 +27,7 @@ function tmpHome(clients: Record<string, string>): string {
 
 describe("loadInput", () => {
   it("loads config, clients, mcp file and clientFiles from the fixture", () => {
-    const out = loadInput({ configPath: path.join(FIXTURE, "config.yaml"), home: FIXTURE });
+    const out = loadInput({ configPath: path.join(FIXTURE, "config.yaml"), home: FIXTURE, device: "laptop" });
     expect(out.config.source).toBe(".");
     expect(out.clients.map((c) => c.client)).toEqual(["alpha"]);
     expect(out.clientFiles).toEqual({ alpha: "alpha.yaml" });
@@ -37,7 +37,7 @@ describe("loadInput", () => {
   });
 
   it("lists only skill folders that contain SKILL.md", () => {
-    const out = loadInput({ configPath: path.join(FIXTURE, "config.yaml"), home: FIXTURE });
+    const out = loadInput({ configPath: path.join(FIXTURE, "config.yaml"), home: FIXTURE, device: "laptop" });
     expect(out.skillsAvailable).toEqual(["a", "b"]);
   });
 
@@ -46,7 +46,7 @@ describe("loadInput", () => {
     const broken = path.join(home, "clients", "broken.yaml");
     let caught: unknown;
     try {
-      loadInput({ configPath: path.join(home, "config.yaml"), home });
+      loadInput({ configPath: path.join(home, "config.yaml"), home, device: "laptop" });
     } catch (err) {
       caught = err;
     }
@@ -57,7 +57,7 @@ describe("loadInput", () => {
   it("throws CompileError with the file path when a client fails the schema", () => {
     const home = tmpHome({ "alpha.yaml": "client: Alpha\ndirs: [~/alpha]\naccounts: []\n" });
     const file = path.join(home, "clients", "alpha.yaml");
-    expect(() => loadInput({ configPath: path.join(home, "config.yaml"), home })).toThrow(
+    expect(() => loadInput({ configPath: path.join(home, "config.yaml"), home, device: "laptop" })).toThrow(
       new RegExp(file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
     );
   });
@@ -65,7 +65,7 @@ describe("loadInput", () => {
   it("rejects two client files that declare the same client name", () => {
     const body = "client: alpha\ndirs: [~/alpha]\naccounts:\n  - subscription: alpha\n";
     const home = tmpHome({ "alpha.yaml": body, "alpha-2.yaml": body });
-    expect(() => loadInput({ configPath: path.join(home, "config.yaml"), home })).toThrow(
+    expect(() => loadInput({ configPath: path.join(home, "config.yaml"), home, device: "laptop" })).toThrow(
       'client "alpha" is defined in alpha-2.yaml and alpha.yaml',
     );
   });
