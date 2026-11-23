@@ -95,6 +95,19 @@ describe("which", () => {
     expect(out.lines[0]).toBe("client: alpha");
   });
 
+  it("opencode makes no runner call, with or without --account", async () => {
+    writeClients([{ ...alpha(), agents: ["claude", "opencode"], opencodeConfig: path.join(home, "oc.json") }]);
+    const runner = fakeRunner(poolFree);
+    const a = await which(req({ agent: "opencode", makeRunner: () => runner }));
+    const b = await which(req({ agent: "opencode", accountIndex: 2, makeRunner: () => runner }));
+    const c = await which(req({ agent: "opencode", accountIndex: 3, makeRunner: () => runner }));
+    expect(runner.calls).toEqual([]);
+    expect(a.exitCode).toBe(0);
+    expect(a.lines[1]).toBe("account: subscription alpha");
+    expect(b.lines[1]).toBe(`account: profile ${path.join(home, ".claude-gcp")}`);
+    expect(c.exitCode).toBe(1);
+  });
+
   it("exits 1 when no client owns the directory", async () => {
     writeClients([{ ...alpha(), dirs: [path.join(home, "other")] }]);
     const out = await which(req());

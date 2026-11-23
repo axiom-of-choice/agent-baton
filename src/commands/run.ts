@@ -5,7 +5,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import type { ResolvedAccount, ResolvedClient } from "../compile/types.js";
 import { buildLaunch, type Launch } from "../launch/build.js";
-import { chooseAccount } from "../launch/choose.js";
+import { chooseAccount, pickWithoutProbe } from "../launch/choose.js";
 import { resolveClient } from "../launch/resolve.js";
 import { type Config, ConfigSchema } from "../manifest/schema.js";
 import { canonicalPath, resolvePath } from "../paths.js";
@@ -68,7 +68,11 @@ export async function prepareLaunch(req: LaunchRequest): Promise<Prepared> {
 
   try {
     const runner = req.makeRunner(config.agentShimBin);
-    const { account, note } = await chooseAccount(client, runner, { accountIndex: req.accountIndex });
+    // opencode ignores the agent-shim account, so it never probes the pool.
+    const { account, note } =
+      req.agent === "opencode"
+        ? pickWithoutProbe(client, req.accountIndex)
+        : await chooseAccount(client, runner, { accountIndex: req.accountIndex });
     const launch = buildLaunch({
       client,
       agent: req.agent,

@@ -1,6 +1,21 @@
 import type { ResolvedAccount, ResolvedClient } from "../compile/types.js";
 import type { Runner } from "../shim/runner.js";
 
+// Like chooseAccount but never calls the runner: --account if given, else the first account.
+export function pickWithoutProbe(client: ResolvedClient, accountIndex?: number): { account: ResolvedAccount; note?: string } {
+  const accounts = client.accounts;
+  if (accountIndex !== undefined) {
+    const account = Number.isInteger(accountIndex) ? accounts[accountIndex - 1] : undefined;
+    if (!account) {
+      throw new Error(`account ${accountIndex} does not exist for ${client.client}; it has ${accounts.length}`);
+    }
+    return { account };
+  }
+  const first = accounts[0];
+  if (!first) throw new Error(`client ${client.client} has no accounts`);
+  return { account: first };
+}
+
 export async function chooseAccount(
   client: ResolvedClient,
   runner: Runner,
