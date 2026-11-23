@@ -132,6 +132,14 @@ describe("sync and check", () => {
     expect(out.exitCode).toBe(0);
   });
 
+  it("check prints ok and exits 0 when there is nothing to report", async () => {
+    const home = makeHome({});
+    const cfg = path.join(home, "config.yaml");
+    await runCommand({ mode: "sync", configPath: cfg, home, makeRunner: () => fakeRunner({}) });
+    const out = await runCommand({ mode: "check", configPath: cfg, home, makeRunner: () => fakeRunner({}) });
+    expect(out).toEqual({ lines: ["ok"], exitCode: 0 });
+  });
+
   it("check writes nothing", async () => {
     const home = makeHome({
       alpha: { identities: ["alpha"], dir: "~/alpha", instructions: ["~/src/base.md"] },

@@ -150,6 +150,7 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
   for (const d of drift) lines.push(`[drift] ${d}`);
   for (const e of errors) lines.push(`[error] ${e}`);
 
+  if (check && lines.length === 0) lines.push("ok");
   const exitCode = check
     ? files.conflicts.length + drift.length + errors.length + missing.length + dirs.missing > 0 ? 1 : 0
     : files.conflicts.length + errors.length > 0 ? 1 : 0;
