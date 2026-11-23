@@ -2,9 +2,30 @@
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { Command } from "commander";
+import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
+import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
+import { realRunner, type Runner } from "./shim/runner.js";
 import { VERSION } from "./version.js";
+
+export type CliDeps = {
+  cwd: string;
+  home: string;
+  env: NodeJS.ProcessEnv;
+  makeRunner: (bin: string) => Runner;
+  spawn: SpawnFn;
+};
+
+function defaultDeps(): CliDeps {
+  return {
+    cwd: process.cwd(),
+    home: os.homedir(),
+    env: process.env,
+    makeRunner: realRunner,
+    spawn: (cmd: string, args: string[], opts: SpawnOptions): ChildProcess => nodeSpawn(cmd, args, opts),
+  };
+}
 
 function addApplyCommand(program: Command, name: string, mode: Mode, description: string): void {
   program
@@ -23,11 +44,50 @@ function addApplyCommand(program: Command, name: string, mode: Mode, description
     });
 }
 
-export function buildProgram(): Command {
+function parseAccount(value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new InvalidArgumentError("must be a 1-based account number");
+  return n;
+}
+
+function addLaunchCommand(program: Command, name: string, description: string, deps: CliDeps, isRun: boolean): void {
+  const cmd = program
+    .command(name)
+    .description(description)
+    .addOption(new Option("--agent <agent>", "agent to launch").choices(["claude", "opencode"]).default("claude"))
+    .option("--account <n>", "use account n (1-based) without checking the pool", parseAccount)
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)");
+  if (isRun) cmd.allowUnknownOption().usage("[options] [-- <agent args>]");
+
+  cmd.action(async (opts: { agent: Agent; account?: number; config?: string }, self: Command) => {
+    const req = {
+      cwd: deps.cwd,
+      home: deps.home,
+      env: deps.env,
+      configPath: opts.config,
+      agent: opts.agent,
+      accountIndex: opts.account,
+      passthrough: self.args,
+      makeRunner: deps.makeRunner,
+    };
+    if (isRun) {
+      process.exitCode = await run(req, deps.spawn);
+      return;
+    }
+    const out = await which(req);
+    for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+    process.exitCode = out.exitCode;
+  });
+}
+
+export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
+  const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
   program.name("baton").description("Per-client profiles for Claude Code and opencode").version(VERSION);
   addApplyCommand(program, "sync", "sync", "apply the manifests: write files and configure agent-shim");
   addApplyCommand(program, "check", "check", "report what sync would change, without changing anything");
+  addLaunchCommand(program, "run", "launch the agent for the client that owns this directory", deps, true);
+  addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);
   return program;
 }
 
