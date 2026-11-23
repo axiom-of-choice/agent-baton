@@ -1,8 +1,10 @@
+import type { SpawnOptions } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { type HookIo, handoffRead, type SpawnFn } from "../src/handoff/hooks.js";
 import { renderStopped } from "../src/handoff/render.js";
 import { projectDirName } from "../src/handoff/transcripts.js";
 import { fakeRunner, type Runner } from "../src/shim/runner.js";
@@ -223,5 +225,130 @@ describe("baton handoff read", () => {
 
     expect(out).toBe("");
     expect(err).toContain("baton handoff read");
+  });
+
+  describe("background session sync", () => {
+    const sessionsCfg = (mode: string) =>
+      `source: ${root}\nclientsDir: clients\nstateDir: ${state}\n` +
+      (mode === "none"
+        ? ""
+        : `sessions:\n  mode: ${mode}\n` +
+          (mode === "bucket"
+            ? `  bucket:\n    endpoint: https://example.invalid\n    name: baton-sessions\n`
+            : ""));
+
+    type Spawned = { command: string; args: string[]; options: SpawnOptions; unref: ReturnType<typeof vi.fn> };
+    let spawned: Spawned[];
+    const fakeSpawn: SpawnFn = (command, args, options) => {
+      const unref = vi.fn();
+      spawned.push({ command, args, options, unref });
+      return { unref };
+    };
+
+    function io(over: Partial<HookIo> = {}): HookIo {
+      return {
+        stdin: async () => payload(proj),
+        stdout: (text) => (out += text),
+        stderr: (text) => (err += text),
+        env: {},
+        home: root,
+        now: () => new Date(NOW),
+        configPath: join(root, "config.yaml"),
+        makeRunner: () => fakeRunner({}),
+        spawn: fakeSpawn,
+        execPath: "/usr/local/bin/node",
+        argv1: "/opt/baton/dist/cli.js",
+        ...over,
+      };
+    }
+
+    beforeEach(() => {
+      spawned = [];
+      writeClients([{ kind: "profile", configDir: cfgA }]);
+    });
+
+    it("spawns a detached sync with the log file as stdout and stderr in bucket mode", async () => {
+      writeFileSync(join(root, "config.yaml"), sessionsCfg("bucket"));
+      transcript(cfgA, "stopped", stoppedFx);
+
+      await handoffRead(io());
+
+      expect(spawned).toHaveLength(1);
+      const [call] = spawned;
+      expect(call.command).toBe("/usr/local/bin/node");
+      expect(call.args).toEqual(["/opt/baton/dist/cli.js", "sessions", "sync", "--quiet"]);
+      expect(call.options.detached).toBe(true);
+      const stdio = call.options.stdio as unknown[];
+      expect(stdio[0]).toBe("ignore");
+      expect(typeof stdio[1]).toBe("number");
+      expect(stdio[2]).toBe(stdio[1]);
+      expect(call.unref).toHaveBeenCalledTimes(1);
+      expect(readFileSync(join(state, "sessions-sync.log"), "utf8")).toBe("");
+    });
+
+    it("appends to an existing sessions-sync.log", async () => {
+      writeFileSync(join(root, "config.yaml"), sessionsCfg("bucket"));
+      writeFileSync(join(state, "sessions-sync.log"), "earlier run\n");
+
+      await handoffRead(io());
+
+      expect(readFileSync(join(state, "sessions-sync.log"), "utf8")).toBe("earlier run\n");
+    });
+
+    it("does not spawn in syncthing mode", async () => {
+      writeFileSync(join(root, "config.yaml"), sessionsCfg("syncthing"));
+
+      await handoffRead(io());
+
+      expect(spawned).toHaveLength(0);
+    });
+
+    it("does not spawn without a sessions block", async () => {
+      writeFileSync(join(root, "config.yaml"), sessionsCfg("none"));
+
+      await handoffRead(io());
+
+      expect(spawned).toHaveLength(0);
+      expect(err).toBe("");
+    });
+
+    it("does not spawn without a config file", async () => {
+      rmSync(join(root, "config.yaml"));
+
+      await handoffRead(io());
+
+      expect(spawned).toHaveLength(0);
+      expect(err).toBe("");
+    });
+
+    it("keeps the notice and writes the spawn error to stderr when spawn throws", async () => {
+      writeFileSync(join(root, "config.yaml"), sessionsCfg("bucket"));
+      const file = transcript(cfgA, "stopped", stoppedFx);
+
+      await handoffRead(
+        io({
+          spawn: () => {
+            throw new Error("EPERM");
+          },
+        }),
+      );
+
+      expect(out).toBe(
+        `baton handoff: 1 earlier session(s) in this folder stopped on a usage limit.\n` +
+          `- ${STOPPED_AT} on ${cfgA}: ${STOPPED_MSG}\n` +
+          `  transcript: ${file}\n` +
+          "Read a transcript if you need its context before continuing.\n",
+      );
+      expect(err).toBe("baton handoff read: sessions sync not started: EPERM\n");
+    });
+
+    it("keeps the output unchanged when the config is invalid", async () => {
+      writeFileSync(join(root, "config.yaml"), sessionsCfg("bucket").replace("endpoint: https://example.invalid", "endpoint: not-a-url"));
+
+      await handoffRead(io());
+
+      expect(spawned).toHaveLength(0);
+      expect(err).toContain("sessions sync not started");
+    });
   });
 });

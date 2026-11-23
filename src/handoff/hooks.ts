@@ -1,3 +1,6 @@
+import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import path from "node:path";
 import { loadClients } from "../commands/clients.js";
 import { resolveClient } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
@@ -14,7 +17,13 @@ export type HookIo = {
   now: () => Date;
   configPath: string;
   makeRunner: (bin: string) => Runner;
+  // Defaults to the real spawn, this process's execPath and argv[1]; tests inject fakes.
+  spawn?: SpawnFn;
+  execPath?: string;
+  argv1?: string;
 };
+
+export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => Pick<ChildProcess, "unref">;
 
 export async function readProcessStdin(): Promise<string> {
   let text = "";
@@ -76,6 +85,37 @@ export async function stoppedForFolder(
   });
 }
 
+// Detached `baton sessions sync` in bucket mode, output appended to sessions-sync.log. Never waits.
+export function startBackgroundSessionSync(io: HookIo): void {
+  try {
+    const loaded = loadClients(io.configPath, io.home);
+    if (!loaded.ok) {
+      if (loaded.kind !== "config-missing" && loaded.kind !== "clients-missing") {
+        io.stderr(`baton handoff read: sessions sync not started: ${loaded.detail}\n`);
+      }
+      return;
+    }
+    if (loaded.config.sessions?.mode !== "bucket") return;
+
+    mkdirSync(loaded.stateDir, { recursive: true });
+    const fd = openSync(path.join(loaded.stateDir, "sessions-sync.log"), "a");
+    try {
+      const spawnFn: SpawnFn = io.spawn ?? ((command, args, options) => nodeSpawn(command, args, options));
+      const script = io.argv1 ?? process.argv[1];
+      if (!script) throw new Error("no script path to run");
+      const child = spawnFn(io.execPath ?? process.execPath, [script, "sessions", "sync", "--quiet"], {
+        detached: true,
+        stdio: ["ignore", fd, fd],
+      });
+      child.unref();
+    } finally {
+      closeSync(fd);
+    }
+  } catch (err) {
+    io.stderr(`baton handoff read: sessions sync not started: ${msg(err)}\n`);
+  }
+}
+
 // SessionStart hook: stdout becomes session context. Never throws.
 export async function handoffRead(io: HookIo): Promise<void> {
   try {
@@ -86,4 +126,5 @@ export async function handoffRead(io: HookIo): Promise<void> {
   } catch (err) {
     io.stderr(`baton handoff read: ${msg(err)}\n`);
   }
+  startBackgroundSessionSync(io);
 }
