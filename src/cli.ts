@@ -178,6 +178,24 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
   add("init", "create the age key for the bucket (never overwrites)", false);
   add("sync", "upload and download session transcripts", true);
   add("status", "show mode, roots and counts", false);
+  sessions
+    .command("syncthing-setup")
+    .description("move each profile's projects folder into the Syncthing folder and leave a symlink")
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--dry-run", "show what would change, without writing")
+    .option("--switch", "set aside the bucket-mode state file (.bak) and continue")
+    .action(async (opts: { config?: string; dryRun?: boolean; switch?: boolean }) => {
+      const out = await runSessions({
+        sub: "syncthing-setup",
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        dryRun: opts.dryRun,
+        switch: opts.switch,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
 }
 
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {

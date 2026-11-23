@@ -17,12 +17,13 @@ export type StoreOptions = {
 };
 
 export type SessionsRequest = {
-  sub: "init" | "sync" | "status";
+  sub: "init" | "sync" | "status" | "syncthing-setup";
   home: string;
   env: NodeJS.ProcessEnv;
   configPath?: string;
   dryRun?: boolean;
   quiet?: boolean;
+  switch?: boolean;
   makeStore?: (o: StoreOptions) => Store;
   now?: () => Date;
 };
@@ -33,22 +34,80 @@ const fail = (line: string): SessionsResult => ({ lines: [line], exitCode: 1 });
 const msg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 // ~/.claude/projects plus each profile account's projects folder; deduped by realpath, existing only.
-function collectRoots(home: string, clients: { accounts: { kind: string; configDir?: string }[] }[]): Root[] {
+// `link` is the unresolved projects path, which syncthing-setup replaces with a symlink.
+type LocalRoot = Root & { link: string };
+function collectRoots(home: string, clients: { accounts: { kind: string; configDir?: string }[] }[]): LocalRoot[] {
   const dirs = [path.join(home, ".claude")];
   for (const c of clients) {
     for (const a of c.accounts) if (a.kind === "profile" && a.configDir) dirs.push(a.configDir);
   }
   const seen = new Set<string>();
-  const roots: Root[] = [];
+  const roots: LocalRoot[] = [];
   for (const d of dirs) {
     const projects = path.join(d, "projects");
     if (!fs.existsSync(projects)) continue;
     const dir = canonicalPath(projects);
     if (seen.has(dir)) continue;
     seen.add(dir);
-    roots.push({ profile: path.basename(d), dir });
+    roots.push({ profile: path.basename(d), dir, link: projects });
   }
   return roots;
+}
+
+function setupSyncthing(roots: LocalRoot[], folder: string, dryRun: boolean): SessionsResult {
+  const plan = roots.map((r) => {
+    const dest = path.join(folder, r.profile, "projects");
+    const isLink = fs.lstatSync(r.link).isSymbolicLink();
+    return { r, dest, isLink, linked: isLink && canonicalPath(r.link) === canonicalPath(dest) };
+  });
+  // Check every root before moving anything.
+  for (const p of plan) {
+    if (p.isLink && !p.linked) return fail(`${p.r.link} is a symlink to ${p.r.dir}, not to ${p.dest}; nothing was moved`);
+    if (!p.isLink && fs.existsSync(p.dest)) return fail(`${p.dest} already exists; nothing was moved`);
+  }
+  const lines: string[] = [];
+  const done: string[] = [];
+  for (const [i, p] of plan.entries()) {
+    if (p.linked) {
+      lines.push(`ok: ${p.r.link} already linked to ${p.dest}`);
+      done.push(p.r.link);
+      continue;
+    }
+    if (dryRun) {
+      lines.push(`would move ${p.r.link} to ${p.dest} and link it`);
+      continue;
+    }
+    try {
+      fs.mkdirSync(path.dirname(p.dest), { recursive: true });
+      fs.renameSync(p.r.link, p.dest);
+    } catch (err) {
+      const why = (err as NodeJS.ErrnoException).code === "EXDEV"
+        ? `${p.r.link} and ${folder} are on different filesystems; move the folder by hand or pick a folder on the same volume`
+        : msg(err);
+      return partialFailure(`cannot move ${p.r.link}: ${why}`, done, plan.slice(i).map((q) => q.r.link));
+    }
+    try {
+      fs.symlinkSync(p.dest, p.r.link);
+    } catch (err) {
+      return partialFailure(
+        `moved ${p.r.link} to ${p.dest} but cannot link it back: ${msg(err)}; run: ln -s ${p.dest} ${p.r.link}`,
+        done,
+        plan.slice(i).map((q) => q.r.link),
+        true,
+      );
+    }
+    lines.push(`moved ${p.r.link} -> ${p.dest}`);
+    done.push(p.r.link);
+  }
+  if (plan.length === 0) lines.push("roots: none");
+  lines.push(`add ${folder} to Syncthing on both Macs`);
+  return { lines, exitCode: 0 };
+}
+
+function partialFailure(error: string, done: string[], notDone: string[], firstMoved = false): SessionsResult {
+  const lines = [error, `done: ${done.length ? done.join(", ") : "none"}`];
+  lines.push(`not done: ${notDone.join(", ")}${firstMoved ? " (the first one is moved but not linked)" : ""}`);
+  return { lines, exitCode: 1 };
 }
 
 function readKey(file: string): string {
@@ -74,6 +133,22 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
 
   const bucket = sessions?.bucket;
   const roots = collectRoots(req.home, clients);
+
+  if (req.sub === "syncthing-setup") {
+    if (mode !== "syncthing") return fail("sessions mode is bucket; set sessions.mode to syncthing in the config first");
+    if (fs.existsSync(stateFile)) {
+      if (!req.switch) {
+        return fail(`${stateFile} exists, so bucket sync has run here; pass --switch to set it aside as .bak and continue`);
+      }
+    }
+    const folder = resolvePath(sessions?.syncthing.folder ?? "~/agent-sync", ctx);
+    const out = setupSyncthing(roots, folder, req.dryRun === true);
+    if (out.exitCode === 0 && req.switch && fs.existsSync(stateFile) && req.dryRun !== true) {
+      fs.renameSync(stateFile, `${stateFile}.bak`);
+      out.lines.unshift(`renamed ${stateFile} to ${stateFile}.bak`);
+    }
+    return out;
+  }
 
   if (req.sub === "status") {
     const lines = [`mode: ${mode}`];

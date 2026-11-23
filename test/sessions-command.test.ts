@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -203,5 +203,84 @@ describe("status", () => {
     const r = await run("status");
     expect(r.exitCode).toBe(1);
     expect(r.lines).toHaveLength(1);
+  });
+});
+
+describe("syncthing-setup", () => {
+  const ST = () => `sessions:\n  mode: syncthing\n  syncthing:\n    folder: ${path.join(home, "shared")}\n`;
+  const gcp = () => path.join(home, ".claude-gcp");
+  const twoProfiles = () =>
+    writeConfig(ST(), [{ accounts: [{ kind: "profile", configDir: gcp() }] }]);
+
+  it("moves each real projects folder into the shared folder and links it", async () => {
+    twoProfiles();
+    put(path.join(home, ".claude", "projects", "p", "a.jsonl"), "one\n");
+    put(path.join(gcp(), "projects", "q", "b.jsonl"), "two\n");
+    const r = await run("syncthing-setup");
+    expect(r.exitCode).toBe(0);
+    expect(r.lines.at(-1)).toBe(`add ${path.join(home, "shared")} to Syncthing on both Macs`);
+    for (const [dir, profile, rel, body] of [
+      [path.join(home, ".claude"), ".claude", "p/a.jsonl", "one\n"],
+      [gcp(), ".claude-gcp", "q/b.jsonl", "two\n"],
+    ] as const) {
+      const dest = path.join(home, "shared", profile, "projects");
+      expect(lstatSync(path.join(dir, "projects")).isSymbolicLink()).toBe(true);
+      expect(readFileSync(path.join(dest, rel), "utf8")).toBe(body);
+      expect(readFileSync(path.join(dir, "projects", rel), "utf8")).toBe(body);
+    }
+  });
+
+  it("is a no-op when already linked", async () => {
+    twoProfiles();
+    put(path.join(home, ".claude", "projects", "p", "a.jsonl"), "one\n");
+    await run("syncthing-setup");
+    const r = await run("syncthing-setup");
+    expect(r.exitCode).toBe(0);
+    expect(r.lines[0]).toMatch(/^ok: /);
+    expect(readFileSync(path.join(home, "shared", ".claude", "projects", "p", "a.jsonl"), "utf8")).toBe("one\n");
+  });
+
+  it("stops without moving anything when a destination exists", async () => {
+    twoProfiles();
+    put(path.join(home, ".claude", "projects", "p", "a.jsonl"), "one\n");
+    put(path.join(gcp(), "projects", "q", "b.jsonl"), "two\n");
+    mkdirSync(path.join(home, "shared", ".claude-gcp", "projects"), { recursive: true });
+    const r = await run("syncthing-setup");
+    expect(r.exitCode).toBe(1);
+    expect(lstatSync(path.join(home, ".claude", "projects")).isSymbolicLink()).toBe(false);
+    expect(lstatSync(path.join(gcp(), "projects")).isSymbolicLink()).toBe(false);
+    expect(existsSync(path.join(home, "shared", ".claude"))).toBe(false);
+  });
+
+  it("dry run changes nothing", async () => {
+    writeConfig(ST());
+    put(path.join(home, ".claude", "projects", "p", "a.jsonl"), "one\n");
+    const r = await run("syncthing-setup", { dryRun: true });
+    expect(r.exitCode).toBe(0);
+    expect(r.lines[0]).toMatch(/^would move /);
+    expect(lstatSync(path.join(home, ".claude", "projects")).isSymbolicLink()).toBe(false);
+    expect(existsSync(path.join(home, "shared"))).toBe(false);
+  });
+
+  it("rejects bucket mode", async () => {
+    writeConfig(bucketYaml());
+    put(path.join(home, ".claude", "projects", "p", "a.jsonl"), "one\n");
+    const r = await run("syncthing-setup");
+    expect(r.exitCode).toBe(1);
+    expect(lstatSync(path.join(home, ".claude", "projects")).isSymbolicLink()).toBe(false);
+  });
+
+  it("rejects bucket state unless --switch, which sets it aside", async () => {
+    writeConfig(ST());
+    put(path.join(home, ".claude", "projects", "p", "a.jsonl"), "one\n");
+    put(path.join(state, "sessions-state.json"), "{}");
+    const refused = await run("syncthing-setup");
+    expect(refused.exitCode).toBe(1);
+    expect(lstatSync(path.join(home, ".claude", "projects")).isSymbolicLink()).toBe(false);
+    const ok = await run("syncthing-setup", { switch: true });
+    expect(ok.exitCode).toBe(0);
+    expect(existsSync(path.join(state, "sessions-state.json"))).toBe(false);
+    expect(existsSync(path.join(state, "sessions-state.json.bak"))).toBe(true);
+    expect(lstatSync(path.join(home, ".claude", "projects")).isSymbolicLink()).toBe(true);
   });
 });
