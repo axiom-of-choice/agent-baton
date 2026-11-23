@@ -69,12 +69,19 @@ describe("which", () => {
     ]);
   });
 
-  it("uses the profile with its config dir and a note when the pool has no quota", async () => {
+  it("lists the options and exits 0 when the pool has no quota", async () => {
     writeClients([alpha()]);
-    const out = await which(req({ makeRunner: () => fakeRunner(poolFull) }));
-    expect(out.lines[1]).toBe(`account: profile ${path.join(home, ".claude-gcp")}`);
-    expect(out.lines[2]).toBe(`command: CLAUDE_CONFIG_DIR=${path.join(home, ".claude-gcp")} claude '[]'`);
-    expect(out.lines[3]).toBe("note: pool baton-alpha has no member with quota; using " + path.join(home, ".claude-gcp"));
+    const out = await which(req({ makeRunner: () => fakeRunner(poolFull), spend: () => ({ todayUsd: 1.5, monthUsd: 3 }) }));
+    const gcp = path.join(home, ".claude-gcp");
+    expect(out).toEqual({
+      exitCode: 0,
+      lines: [
+        "client: alpha",
+        "reason: refused",
+        `  --account 2  ${gcp}  pay per token  no budget set  today $1.50`,
+        "  --account 1 --wait  wait for pool baton-alpha",
+      ],
+    });
   });
 
   it("--account picks that account without calling the pool", async () => {
@@ -134,6 +141,90 @@ describe("run", () => {
     const code = await run(req(), spawnFn as never, { write: () => true } as unknown as NodeJS.WriteStream);
     expect(code).toBe(1);
     expect(spawnFn).not.toHaveBeenCalled();
+  });
+});
+
+describe("run asking", () => {
+  const gcp = () => path.join(home, ".claude-gcp");
+  const zero = () => ({ todayUsd: 0, monthUsd: 0 });
+  const quiet = { write: () => true } as unknown as NodeJS.WriteStream;
+  const fakeChild = () => nodeSpawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+  const answers = (...a: string[]) => {
+    const prompts: string[] = [];
+    return { prompts, ask: async (p: string) => (prompts.push(p), a.shift() ?? "") };
+  };
+  const full = (over: Partial<LaunchRequest> = {}) => req({ makeRunner: () => fakeRunner(poolFull), spend: zero, isTTY: true, ...over });
+
+  it("choosing the profile launches claude with CLAUDE_CONFIG_DIR", async () => {
+    writeClients([alpha()]);
+    const a = answers("1");
+    const spawnFn = vi.fn(fakeChild);
+    expect(await run(full({ ask: a.ask }), spawnFn as never, quiet)).toBe(0);
+    expect(a.prompts).toEqual(["choose [3]: "]);
+    expect(spawnFn.mock.calls[0]?.[0]).toBe("claude");
+    expect(spawnFn.mock.calls[0]?.[2]).toMatchObject({ env: { CLAUDE_CONFIG_DIR: gcp() } });
+  });
+
+  it("choosing to wait launches agent-shim with --wait", async () => {
+    writeClients([alpha()]);
+    const spawnFn = vi.fn(fakeChild);
+    await run(full({ ask: answers("2").ask }), spawnFn as never, quiet);
+    expect(spawnFn.mock.calls[0]?.[0]).toBe("agent-shim");
+    expect(spawnFn.mock.calls[0]?.[1]).toEqual(["run", "@pool:baton-alpha", "--no-pause", "--wait"]);
+  });
+
+  it("an empty answer or the cancel number exits 1 without launching", async () => {
+    writeClients([alpha()]);
+    for (const ans of ["", "3"]) {
+      const spawnFn = vi.fn();
+      expect(await run(full({ ask: answers(ans).ask }), spawnFn as never, quiet)).toBe(1);
+      expect(spawnFn).not.toHaveBeenCalled();
+    }
+  });
+
+  it("prints the reason and numbered options to stderr", async () => {
+    writeClients([alpha()]);
+    const out: string[] = [];
+    await run(full({ ask: answers("").ask }), vi.fn() as never, { write: (s: string) => out.push(s) } as never);
+    expect(out.join("")).toBe(
+      `refused\n  1) ${gcp()}  pay per token  no budget set  today $0.00\n  2) wait for pool baton-alpha\n  3) cancel\n`,
+    );
+  });
+
+  it("a blocked option asks again", async () => {
+    writeClients([{ ...alpha(), accounts: [alpha().accounts[0], { kind: "profile", configDir: gcp(), budget: { dailyUsd: 5 } }] }]);
+    const a = answers("1", "2");
+    const out: string[] = [];
+    const spawnFn = vi.fn(fakeChild);
+    await run(full({ ask: a.ask, spend: () => ({ todayUsd: 9, monthUsd: 9 }) }), spawnFn as never, { write: (s: string) => out.push(s) } as never);
+    expect(out.join("")).toContain("that account is over its budget\n");
+    expect(a.prompts).toHaveLength(2);
+    expect(spawnFn.mock.calls[0]?.[1]).toContain("--wait");
+  });
+
+  it("without a terminal it prints the options and exits 1", async () => {
+    writeClients([alpha()]);
+    const out: string[] = [];
+    const spawnFn = vi.fn();
+    const ask = vi.fn();
+    const code = await run(full({ isTTY: false, ask }), spawnFn as never, { write: (s: string) => out.push(s) } as never);
+    expect(code).toBe(1);
+    expect(spawnFn).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+    expect(out.join("")).toBe(
+      `refused\n  --account 2  ${gcp()}  pay per token  no budget set  today $0.00\n  --account 1 --wait  wait for pool baton-alpha\nno terminal to ask; pass --account <n>\n`,
+    );
+  });
+
+  it("--ignore-budget with --account launches a profile over its budget", async () => {
+    writeClients([{ ...alpha(), accounts: [alpha().accounts[0], { kind: "profile", configDir: gcp(), budget: { dailyUsd: 5 } }] }]);
+    const over = () => ({ todayUsd: 9, monthUsd: 9 });
+    const refused = vi.fn();
+    expect(await run(req({ accountIndex: 2, spend: over }), refused as never, quiet)).toBe(1);
+    expect(refused).not.toHaveBeenCalled();
+    const spawnFn = vi.fn(fakeChild);
+    expect(await run(req({ accountIndex: 2, spend: over, ignoreBudget: true }), spawnFn as never, quiet)).toBe(0);
+    expect(spawnFn.mock.calls[0]?.[0]).toBe("claude");
   });
 });
 

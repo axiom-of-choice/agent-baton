@@ -8,8 +8,9 @@ export function buildLaunch(o: {
   account: ResolvedAccount;
   passthrough: string[];
   agentShimBin: string;
+  waitForPool?: boolean;
 }): Launch {
-  const { client, agent, account, passthrough, agentShimBin } = o;
+  const { client, agent, account, passthrough, agentShimBin, waitForPool } = o;
 
   if (agent === "opencode") {
     if (!client.opencodeConfig) throw new Error(`client ${client.client} does not enable opencode`);
@@ -27,7 +28,7 @@ export function buildLaunch(o: {
     if (!client.pool) throw new Error(`client ${client.client} has no pool`);
     return {
       cmd: agentShimBin,
-      args: ["run", "@pool:" + client.pool, "--no-pause", ...settings, ...passthrough],
+      args: ["run", "@pool:" + client.pool, "--no-pause", ...(waitForPool ? ["--wait"] : []), ...settings, ...passthrough],
       env: {},
     };
   }

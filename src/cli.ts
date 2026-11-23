@@ -61,10 +61,11 @@ function addLaunchCommand(program: Command, name: string, description: string, d
     .description(description)
     .addOption(new Option("--agent <agent>", "agent to launch").choices(["claude", "opencode"]).default("claude"))
     .option("--account <n>", "use account n (1-based) without checking the pool", parseAccount)
+    .option("--ignore-budget", "with --account, use a profile even if it is over its budget")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)");
   if (isRun) cmd.allowUnknownOption().usage("[options] [-- <agent args>]");
 
-  cmd.action(async (opts: { agent: Agent; account?: number; config?: string }, self: Command) => {
+  cmd.action(async (opts: { agent: Agent; account?: number; config?: string; ignoreBudget?: boolean }, self: Command) => {
     const req = {
       cwd: deps.cwd,
       home: deps.home,
@@ -72,6 +73,7 @@ function addLaunchCommand(program: Command, name: string, description: string, d
       configPath: opts.config,
       agent: opts.agent,
       accountIndex: opts.account,
+      ignoreBudget: opts.ignoreBudget,
       passthrough: self.args,
       makeRunner: deps.makeRunner,
     };

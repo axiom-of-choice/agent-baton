@@ -23,6 +23,15 @@ describe("buildLaunch", () => {
     });
   });
 
+  it("waitForPool adds --wait right after --no-pause, only for a subscription", () => {
+    expect(buildLaunch({ ...common, client: base, agent: "claude", account: sub, waitForPool: true }).args).toEqual([
+      "run", "@pool:baton-acme", "--no-pause", "--wait", "-p", "hi",
+    ]);
+    expect(buildLaunch({ ...common, client: base, agent: "claude", account: prof, waitForPool: true }).args).toEqual([
+      "-p", "hi",
+    ]);
+  });
+
   it("claude + profile sets CLAUDE_CONFIG_DIR", () => {
     expect(buildLaunch({ ...common, client: base, agent: "claude", account: prof })).toEqual({
       cmd: "claude",
