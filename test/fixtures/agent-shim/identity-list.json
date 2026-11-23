@@ -1,0 +1,9 @@
+[
+  {
+    "name": "i1",
+    "active": false,
+    "id": "i1",
+    "directory": "/T/agent-shim-spike/ash/identities/i1",
+    "allowAmbientCredential": false
+  }
+]

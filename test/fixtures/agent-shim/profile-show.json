@@ -1,0 +1,11 @@
+{
+  "name": "p1",
+  "globalDefault": false,
+  "categories": {
+    "history": true
+  },
+  "entries": {
+    "knowledge/skills": false,
+    "knowledge/skills/a": true
+  }
+}

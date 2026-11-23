@@ -1,0 +1,14 @@
+{
+  "action": "updated",
+  "kind": "profile",
+  "name": "p1",
+  "value": {
+    "categories": {
+      "history": true
+    },
+    "entries": {
+      "knowledge/skills": false,
+      "knowledge/skills/a": true
+    }
+  }
+}

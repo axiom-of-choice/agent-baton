@@ -1,0 +1,14 @@
+{
+  "action": "created",
+  "kind": "pool",
+  "name": "pl",
+  "value": {
+    "identities": [
+      "i1"
+    ],
+    "preference": "listed",
+    "resumeOnLimit": true,
+    "compactBeforeLimit": true,
+    "compactAtUtilisation": 80
+  }
+}

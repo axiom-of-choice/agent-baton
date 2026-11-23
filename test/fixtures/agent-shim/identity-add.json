@@ -1,0 +1,9 @@
+{
+  "action": "created",
+  "kind": "identity",
+  "name": "i1",
+  "value": {
+    "name": "i1",
+    "allowAmbientCredential": false
+  }
+}

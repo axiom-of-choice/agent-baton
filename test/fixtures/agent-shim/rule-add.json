@@ -1,0 +1,9 @@
+{
+  "action": "created",
+  "kind": "rule",
+  "name": "/T/agent-shim-spike/proj",
+  "value": {
+    "path": "/T/agent-shim-spike/proj",
+    "configProfile": "p1"
+  }
+}

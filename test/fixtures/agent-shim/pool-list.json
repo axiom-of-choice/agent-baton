@@ -1,0 +1,13 @@
+[
+  {
+    "name": "pl",
+    "identities": [
+      "i1"
+    ],
+    "preference": "listed",
+    "resumeOnLimit": true,
+    "compactBeforeLimit": true,
+    "compactAtUtilisation": 80,
+    "active": false
+  }
+]
