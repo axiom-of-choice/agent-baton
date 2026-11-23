@@ -1,0 +1,33 @@
+{
+  "name": "@axiom-of-choice/baton",
+  "version": "0.0.0",
+  "description": "Per-client profiles and account failover for Claude Code and opencode, on top of agent-shim.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "baton": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "plugin",
+    ".claude-plugin"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "commander": "12.1.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "typescript": "5.6.3",
+    "vitest": "5.1.1"
+  }
+}
