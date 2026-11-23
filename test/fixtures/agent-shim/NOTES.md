@@ -177,3 +177,85 @@ Recommendations:
 - Real R2 (T7.10), including large-object ETags (multipart ETags are not MD5) and 412 headers.
 - `aws4fetch` ListObjectsV2 pagination and XML parsing.
 - Streaming or large bodies; transcripts were not used, only 1-byte bodies.
+
+## Spike 10: merging diverged transcripts
+
+Measured 2026-11-23 with claude 2.1.331 (the install had moved on from 2.1.330 of Spikes 3 to 8), isolation as in Spikes 3 and 6: temp dir T, `env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_AUTH_TOKEN -u AGENT_SHIM_IDENTITY`, `timeout 60`, `< /dev/null`, onboarding flags pre-written in each `<cfg>/.claude.json`, a fake server that answers `claude-opus-5-5` (JSON or SSE) and appends each request body to a log. Each merge test started from a fresh config dir holding only onboarding plus the one `.jsonl`. Session `1e240292-...`. "Request body" below means the `messages` array of the last logged request.
+
+### 1. Two diverged copies
+`claude -p "remember PELICAN"` (22 lines), config dir copied twice, then `--resume <id> "say ALPHA"` in cfgA and `"say BRAVO"` in cfgB (3 s apart). Both copies are 30 lines and begin with the 22 base lines byte for byte. The 8 lines each copy appended:
+
+| line | cfgA | cfgB |
+|---|---|---|
+| 1-2 | `queue-operation` x2 (timestamp, no uuid) | same |
+| 3 | `user` "say ALPHA", uuid f17759c1, parent 6cf4c474 | `user` "say BRAVO", uuid d3237bcd, parent 6cf4c474 |
+| 4 | `api-request` (timestamp, no uuid) | same |
+| 5 | `assistant` fb13ff6e, parent f17759c1 | `assistant` 3781bc13, parent d3237bcd |
+| 6 | `last-prompt` leafUuid fb13ff6e, no timestamp | `last-prompt` leafUuid 3781bc13, no timestamp |
+| 7 | `mode` (no timestamp, no uuid) | identical content |
+| 8 | `cost-state` (no timestamp, no uuid) | same, different values |
+
+Yes, the fork point is clear: both new `user` entries have parentUuid 6cf4c474-716e-4d1c-82b9-228bf6b9f073, the last `attachment` of the base. That uuid is the last message in the common prefix. Timestamps 19:58:25.8Z (ALPHA) and 19:58:29.0Z (BRAVO). The base file ends with `last-prompt` (leaf 6cf4c474), `atis-latch`, `cost-state`; those are inside the common prefix.
+
+### 2. Merge script (not in the repo, `node merge.js A.jsonl B.jsonl > merged.jsonl`)
+```js
+const fs=require('fs');
+const rd=p=>fs.readFileSync(p,'utf8').split('\n').filter(l=>l!=='');
+const [a,b]=[rd(process.argv[2]),rd(process.argv[3])];
+let n=0;while(n<a.length&&n<b.length&&a[n]===b[n])n++;
+const idOf=l=>{const j=JSON.parse(l);return j.uuid?'u:'+j.uuid:'c:'+l};
+const cmp=(x,y)=>x<y?-1:x>y?1:0;
+const kc=(x,y)=>cmp(x.ts,y.ts)||cmp(x.uu,y.uu)||x.seq-y.seq||cmp(x.l,y.l);
+const seen=new Set(a.slice(0,n).map(idOf)),best=new Map();
+for(const side of [a,b]){let ts='',uu='',seq=0;
+ for(const l of side.slice(n)){const j=JSON.parse(l),id=idOf(l);
+  if(j.timestamp){ts=j.timestamp;uu=j.uuid||'';seq=0}else seq++;
+  if(seen.has(id))continue;
+  const it={ts,uu,seq,l},o=best.get(id);
+  if(!o||kc(it,o)<0)best.set(id,it)}}   // duplicate: keep the smallest key, so input order cannot matter
+const items=[...best.values()].sort(kc);
+process.stdout.write(a.slice(0,n).concat(items.map(i=>i.l)).join('\n')+'\n');
+```
+Result: 37 lines = 22 prefix + 15. The `mode` line is identical in both tails (dedup by content), `cost-state` differs (kept both), `queue-operation` and `api-request` lines differ by timestamp (kept). Order: ALPHA block, then BRAVO block (timestamps), each with its no-timestamp lines right after the line that precedes them.
+Order independence: my first version kept the first duplicate it met, so the identical `mode` line landed at a different spot in merge(A,B) and merge(B,A) (the files differed at line 29). Fixed by keeping the duplicate with the smallest sort key. With the fix `cmp merge(A,B) merge(B,A)` gives identical bytes (sha1 of both equal). A tie-break on the full line text is needed as the last key. Not tested: more than two copies, copies where one side's tail has timestamps older than the common prefix's last line.
+
+### 3. Resume of the merged file
+Fresh cfgM with only the merged file under the right slug: `claude -p --resume <id> "what words do you know?"` exit 0, stdout `hello from fake`, 1 request. Request body: `user` (first turn, contains PELICAN once; the `system-reminder` and prompt are in that message), `assistant` (reply to PELICAN plus a second `hello from fake` block), `user "say BRAVO"`, `assistant`, `user "what words do you know?"`. So: BRAVO only. ALPHA appears 0 times in the body. PELICAN present. No error or warning about the fork. The file grew from 37 to 45 lines (appended in place, no new session file).
+The two `hello from fake` blocks in the first assistant message are the fake server's constant text, not ALPHA content (ALPHA and BRAVO counts are over the whole body).
+
+### 4. Which leaf does Claude pick
+A line exists: `{"type":"last-prompt","lastPrompt":"say ALPHA","leafUuid":"<assistant uuid>","sessionId":"..."}`, written after every turn, no timestamp. Variants, all built by hand from the two tails and resumed from a fresh config dir (branch read from the request body):
+
+| variant | file order | timestamps | `last-prompt` lines in the tails | branch used |
+|---|---|---|---|---|
+| merged (step 3) | A, B | B newer | A's, B's (B's is last) | BRAVO |
+| v1 | B, A | B newer | both (A's last) | ALPHA |
+| v2 | A, B | A newer (+1 h) | both (B's last) | BRAVO |
+| v3 | A, B | B newer | none (only the prefix's, leaf 6cf4c474) | BRAVO |
+| v4 | A, B, then A's `last-prompt` appended last | B newer | A's last in file | ALPHA |
+| v5 | A, B, then B's `last-prompt` last | B newer | B's last | BRAVO |
+| v6 | B, A | B newer | none | ALPHA |
+| v7 | A, B | A newer (+1 h) | none | BRAVO |
+
+So: the leaf is not chosen by timestamp (v1, v2, v6, v7 all follow the file, against the timestamps). With a `last-prompt` at the end of the file, its `leafUuid` wins even over a later message (v4). Without a tail `last-prompt` it falls to the last message in the file (v6, v7); the prefix's old `last-prompt` (leaf 6cf4c474) does not pull it back to the fork point (v3, v6, v7). v1 and v2 do not separate the two rules (both pointed the same way); v4 and v6 do. Not tested: a `last-prompt` in the middle of the file with later messages of the other branch and no later `last-prompt`; whether `leafUuid` pointing at a missing uuid falls back.
+Consequence for the merge script: it must decide the leaf itself. Putting the chosen branch's block last (and its `last-prompt` last) is what makes it win; the timestamp sort alone gives "newest block last", which happens to be right here.
+
+### 5. Parent of the new turn
+In the merged file (step 3) the new `user` "what words do you know?" (be720591) has parentUuid 3781bc13 = the BRAVO `assistant`; its `assistant` parents the new user. The new turn is appended to the end of the file with its own `last-prompt` (leaf = the new assistant). The ALPHA branch is still in the file but nothing points at it any more. Same in v1: new turn parents to fb13ff6e (ALPHA assistant, the file-last branch).
+
+### 6. Reaching the other branch
+`claude --help` (2.1.331): `--fork-session` ("When resuming, create a new session ID instead of reusing the original"), `-r/--resume`, `-c/--continue`. No flag takes a message id in `--help`. The binary contains the strings `--resume-session-at`, `--rewind-files`, `--fork-point`, `--resume-from` (hidden or internal; not documented here).
+- `--fork-session` alone on the merged file: exit 0, new file `3bd769c7-...jsonl` (29 lines), the original unchanged (37 lines). It still continues from the same leaf: BRAVO in the body, ALPHA 0. It does not pick a branch.
+- `--resume <id> --resume-session-at <assistant uuid of ALPHA>` (fb13ff6e): exit 0, the new user turn parents fb13ff6e, so it does continue the ALPHA branch. But the request body lost the ALPHA user prompt: ALPHA 0, BRAVO 0, PELICAN 1, and the history is `user(PELICAN)`, `assistant`, `assistant` (the ALPHA reply), `user "which?"`. Same with BRAVO's assistant uuid on the v1 file. The same flag on the single-branch cfgA file kept "say ALPHA" (control), so it is the fork in the file that drops the user prompt of the chosen branch. With `--fork-session` added, the new file (a0aea84f) holds the ALPHA assistant with parentUuid rewritten to 6cf4c474 and the ALPHA user line missing: so the prompt is lost on disk too in the fork copy, while the original file was not changed (37 lines). Also without `--fork-session`, the original gained 2 lines (45 to 47) with the new turn.
+- Passing a `user` uuid (f17759c1) to `--resume-session-at`: `No message found with message.uuid of: f17759c1-...`; only assistant uuids are accepted. The base's last attachment (6cf4c474) is accepted and gives PELICAN only.
+- Not tried: interactive `/rewind`, the `/resume` picker, and `--rewind-files`. Print mode only.
+Other way, which works without any flag: write a file whose last message line (and last `last-prompt`) belongs to the wanted branch, as in v1/v2/v4/v5. So a tool can offer "continue the other branch" by rewriting the tail order, and the original is untouched if it works on a copy.
+
+### Answer
+Can a merged file be resumed without losing either branch? Yes on disk and no in the conversation. `--resume` starts (exit 0) and neither branch is deleted from the file, but Claude follows only one: the leaf given by the last `last-prompt` or else the last message line. The other branch stays in the file, is not in the request body, and no turn after that parents to it. PELICAN (the common prefix) is always kept.
+Getting to the other branch: nothing in `--help` does it (`--fork-session` keeps the same leaf). `--resume-session-at <assistant uuid>` reaches it but drops that branch's user prompt. The reliable way is to reorder the merged file so the wanted branch and its `last-prompt` come last, then `--resume`. T7 should store the merged file with the branch chosen by a rule (not timestamps unless the script orders the blocks that way) and offer a "switch branch" action that rewrites the tail.
+
+### Not measured
+- Interactive resume and `/resume` / `/rewind` in the TUI.
+- Transcripts with tool calls, sidechains or compaction entries, where uuids from the two copies can interleave.
+- More than two copies; real accounts; `leafUuid` pointing at an unknown uuid.
