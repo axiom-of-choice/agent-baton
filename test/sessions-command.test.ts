@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runSessions, type SessionsRequest } from "../src/commands/sessions.js";
 import { mergeTranscripts } from "../src/sessions/merge.js";
+import { fakeRunner } from "../src/shim/runner.js";
 import { memoryStore, type Store } from "../src/sessions/store.js";
 
 let home: string, state: string, cfg: string;
@@ -441,5 +442,80 @@ describe("branches", () => {
     expect(amb.exitCode).toBe(1);
     expect(amb.lines.at(-1)).toMatch(/--root <profile>/);
     expect((await run("switch", { sessionId: ID, root: ".claude-gcp" })).exitCode).toBe(0);
+  });
+});
+
+describe("list", () => {
+  const sess = (dir: string, id: string, rows: object[]) =>
+    put(path.join(dir, "projects", "-slug", `${id}.jsonl`), rows.map((r) => JSON.stringify(r)).join("\n"));
+  const limit = {
+    type: "assistant",
+    timestamp: "2026-11-23T10:00:00.000Z",
+    isApiErrorMessage: true,
+    error: "rate_limit",
+    message: { content: [{ type: "text", text: "limit" }] },
+  };
+
+  function setup() {
+    const personal = path.join(home, "id", "personal");
+    const bravo = path.join(home, "id", "bravo");
+    for (const [d, uuid] of [[personal, "u-personal"], [bravo, "u-bravo"]] as const) {
+      put(path.join(d, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+    }
+    const proj = path.join(home, "proj");
+    mkdirSync(proj, { recursive: true });
+    sess(personal, "aaaaaaaa-1111", [
+      { type: "session-owner", accountUuid: "u-personal" },
+      { type: "user", timestamp: "2026-11-23T09:00:00.000Z", cwd: proj, message: { content: "first" } },
+    ]);
+    sess(bravo, "bbbbbbbb-2222", [
+      { type: "session-owner", accountUuid: "u-bravo" },
+      { type: "user", timestamp: "2026-11-23T08:00:00.000Z", cwd: path.join(home, "gone"), message: { content: "second" } },
+      { type: "ai-title", aiTitle: "A title" },
+      { ...limit, cwd: path.join(home, "gone") },
+    ]);
+    writeConfig("", []);
+    const list = JSON.stringify([
+      { name: "personal", directory: personal },
+      { name: "bravo", directory: bravo },
+    ]);
+    return { proj, makeRunner: () => fakeRunner({ "identity list --json": { code: 0, stdout: list, stderr: "" } }) };
+  }
+  const req = (extra: Partial<SessionsRequest>) => run("list", { now: () => new Date("2026-11-24T00:00:00Z"), ...extra });
+
+  it("prints one line per session with account, LIMIT, moved folder and title", async () => {
+    const { makeRunner } = setup();
+    const out = await req({ makeRunner });
+    expect(out.exitCode).toBe(0);
+    expect(out.lines).toHaveLength(2);
+    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {4}~\/proj {2}first {2}aaaaaaaa$/);
+    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {2}LIMIT {2}~\/gone \(moved\) {2}A title {2}bbbbbbbb$/);
+  });
+
+  it("--stopped keeps only the limit session", async () => {
+    const { makeRunner } = setup();
+    const out = await req({ makeRunner, stopped: true });
+    expect(out.lines).toHaveLength(1);
+    expect(out.lines[0]).toContain("bbbbbbbb");
+  });
+
+  it("--here keeps sessions that ran in or below the current folder", async () => {
+    const { makeRunner, proj } = setup();
+    expect((await req({ makeRunner, here: true, cwd: proj })).lines).toHaveLength(1);
+    expect((await req({ makeRunner, here: true, cwd: home })).lines).toHaveLength(2);
+    expect((await req({ makeRunner, here: true, cwd: path.join(home, "other") })).lines).toHaveLength(0);
+  });
+
+  it("--days drops old sessions", async () => {
+    const { makeRunner } = setup();
+    expect((await req({ makeRunner, days: 1, now: () => new Date("2027-01-01T00:00:00Z") })).lines).toHaveLength(0);
+  });
+
+  it("--json prints the records", async () => {
+    const { makeRunner } = setup();
+    const out = await req({ makeRunner, json: true });
+    const data = JSON.parse(out.lines[0]!);
+    expect(data.map((d: any) => d.account)).toEqual(["bravo", "personal"]);
+    expect(data[0].stopped).not.toBeNull();
   });
 });

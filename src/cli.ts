@@ -63,6 +63,12 @@ function parseAccount(value: string): number | string {
   return n;
 }
 
+function parseDays(value: string): number {
+  const n = Number(value);
+  if (!(n > 0)) throw new InvalidArgumentError("must be a positive number of days");
+  return n;
+}
+
 function addLaunchCommand(program: Command, name: string, description: string, deps: CliDeps, isRun: boolean): void {
   const cmd = program
     .command(name)
@@ -197,6 +203,31 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
         sessionId,
         to: opts.to,
         root: opts.root,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  sessions
+    .command("list")
+    .description("list sessions of every profile with their account, newest first")
+    .option("--days <n>", "only sessions touched in the last n days", parseDays, 14)
+    .option("--stopped", "only sessions that stopped on a usage limit")
+    .option("--here", "only sessions that ran in the current directory or below it")
+    .option("--json", "print the full records as JSON")
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .action(async (opts: { days: number; stopped?: boolean; here?: boolean; json?: boolean; config?: string }) => {
+      const out = await runSessions({
+        sub: "list",
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        cwd: deps.cwd,
+        makeRunner: deps.makeRunner,
+        now: deps.now,
+        days: opts.days,
+        stopped: opts.stopped,
+        here: opts.here,
+        json: opts.json,
       });
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
       process.exitCode = out.exitCode;

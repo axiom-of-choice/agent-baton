@@ -4,8 +4,12 @@ import { branchesOf, switchBranch } from "../sessions/merge.js";
 import { generateKey } from "../sessions/crypto.js";
 import { deviceName } from "../device.js";
 import { type Root, scan, syncRoots } from "../sessions/engine.js";
+import { realRunner } from "../shim/runner.js";
 import { readCredentials, s3Store, type Store } from "../sessions/store.js";
 import { canonicalPath, resolvePath } from "../paths.js";
+import { identityDirectories } from "../handoff/hooks.js";
+import type { Runner } from "../shim/runner.js";
+import { accountNames, type Listed, listSessions, readLaunches } from "../sessions/list.js";
 import { loadClients } from "./clients.js";
 import { resolveConfigPath } from "./sync.js";
 
@@ -18,7 +22,7 @@ export type StoreOptions = {
 };
 
 export type SessionsRequest = {
-  sub: "init" | "sync" | "status" | "syncthing-setup" | "switch";
+  sub: "init" | "sync" | "status" | "syncthing-setup" | "switch" | "list";
   home: string;
   env: NodeJS.ProcessEnv;
   configPath?: string;
@@ -30,6 +34,13 @@ export type SessionsRequest = {
   root?: string;
   makeStore?: (o: StoreOptions) => Store;
   now?: () => Date;
+  // list only
+  cwd?: string;
+  makeRunner?: (bin: string) => Runner;
+  days?: number;
+  stopped?: boolean;
+  here?: boolean;
+  json?: boolean;
 };
 
 export type SessionsResult = { lines: string[]; exitCode: number };
@@ -166,6 +177,79 @@ function switchSession(roots: LocalRoot[], id: string, to: number | undefined, o
   return { lines: [`continuing branch ${to}; run baton sessions sync to share it`], exitCode: 0 };
 }
 
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+export function tilde(p: string, home: string): string {
+  return p === home ? "~" : p.startsWith(`${home}${path.sep}`) ? `~${p.slice(home.length)}` : p;
+}
+
+// MM-DD HH:mm  account  LIMIT  folder  title  id8
+export function sessionLine(l: Listed, home: string): string {
+  const d = new Date(l.lastTimestamp ?? "");
+  const when = Number.isNaN(d.getTime())
+    ? "--:--"
+    : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const folder = l.lastCwd === undefined ? "?" : `${tilde(l.lastCwd, home)}${l.cwdExists ? "" : " (moved)"}`;
+  const title = oneLine(l.title ?? l.firstUserText ?? "", 80);
+  return [when, l.account, l.stopped ? "LIMIT" : "", folder, title, l.sessionId.slice(0, 8)].join("  ");
+}
+
+// Projects folders of every agent-shim identity and every profile account.
+export async function sessionRoots(
+  config: { agentShimBin: string },
+  clients: { accounts: { kind: string; configDir?: string }[] }[],
+  makeRunner: (bin: string) => Runner,
+): Promise<{ roots: string[]; identities: Map<string, string> }> {
+  const identities = await identityDirectories({ makeRunner }, config.agentShimBin);
+  const dirs = [...identities.values()];
+  for (const c of clients) for (const a of c.accounts) if (a.kind === "profile" && a.configDir) dirs.push(a.configDir);
+  return { roots: dirs.map((d) => path.join(d, "projects")), identities };
+}
+
+export async function collectListed(
+  req: Pick<SessionsRequest, "home" | "makeRunner" | "now" | "days">,
+  config: { agentShimBin: string },
+  clients: { accounts: { kind: string; configDir?: string }[] }[],
+  stateDir: string,
+): Promise<Listed[]> {
+  const { roots, identities } = await sessionRoots(config, clients, req.makeRunner ?? realRunner);
+  const nowMs = (req.now ?? (() => new Date()))().getTime();
+  return listSessions({
+    roots,
+    names: accountNames(identities),
+    profileOf: (root) => tilde(path.dirname(root), req.home),
+    sinceMs: nowMs - (req.days ?? 14) * 86_400_000,
+    launches: readLaunches(path.join(stateDir, "launches.jsonl")),
+  });
+}
+
+async function listCommand(
+  req: SessionsRequest,
+  config: { agentShimBin: string },
+  clients: { accounts: { kind: string; configDir?: string }[] }[],
+  stateDir: string,
+): Promise<SessionsResult> {
+  let all: Listed[];
+  try {
+    all = await collectListed(req, config, clients, stateDir);
+  } catch (err) {
+    return fail(msg(err));
+  }
+  let out = all;
+  if (req.stopped) out = out.filter((l) => l.stopped);
+  if (req.here) {
+    const here = req.cwd ?? process.cwd();
+    out = out.filter((l) =>
+      l.cwds.some((c) => {
+        const rel = path.relative(here, c);
+        return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+      }),
+    );
+  }
+  if (req.json) return { lines: [JSON.stringify(out, null, 2)], exitCode: 0 };
+  return { lines: out.map((l) => sessionLine(l, req.home)), exitCode: 0 };
+}
+
 function branchedCount(roots: LocalRoot[]): number {
   let n = 0;
   for (const r of roots) {
@@ -220,6 +304,8 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
     }
     return out;
   }
+
+  if (req.sub === "list") return listCommand(req, config, clients, stateDir);
 
   if (req.sub === "switch") return switchSession(roots, req.sessionId ?? "", req.to, req.root);
 
