@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -17,12 +19,14 @@ import { PreconditionFailed, type Store } from "./store.js";
 
 export type Root = { profile: string; dir: string };
 export type Action =
-  | { kind: "upload" | "download" | "same"; rel: string }
+  | { kind: "upload"; rel: string; revived?: true }
+  | { kind: "download" | "same"; rel: string }
+  | { kind: "forgotten"; rel: string; moved: boolean }
   | { kind: "conflict"; rel: string; savedAs: string }
   | { kind: "merged"; rel: string; branches: number; continuing: Branch }
   | { kind: "symlink"; rel: string; link: string };
 
-type Entry = { name: string; sha256: string; size: number };
+type Entry = { name: string; sha256: string; size: number; forgotten?: string };
 type Manifest = Record<string, Entry>;
 type State = Record<string, { etag: string; sha256: string; size: number }>;
 
@@ -86,6 +90,51 @@ function writeAtomic(abs: string, data: Uint8Array, mode = 0o600): void {
   renameSync(tmp, abs);
 }
 
+async function readManifest(store: Store, key: string): Promise<{ m: Manifest; etag: string | null }> {
+  const got = await store.get(objectName(key, MANIFEST_NAME));
+  if (!got) return { m: {}, etag: null };
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(await decrypt(key, got.data)));
+  return { m: (parsed && typeof parsed === "object" ? parsed : {}) as Manifest, etag: got.etag };
+}
+
+async function writeManifest(store: Store, key: string, next: Manifest, etag: string | null): Promise<void> {
+  const body = Object.fromEntries(Object.entries(next).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const blob = await encrypt(key, new TextEncoder().encode(JSON.stringify(body)));
+  await store.put(
+    objectName(key, MANIFEST_NAME),
+    blob,
+    etag === null ? { ifNoneMatch: "*" } : { ifMatch: etag },
+  );
+}
+
+/** Runs `fn` again when a conditional write lost a race, up to MAX_ATTEMPTS. */
+async function withRetries<T>(fn: () => Promise<T>): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!(e instanceof PreconditionFailed) || i >= MAX_ATTEMPTS) throw e;
+    }
+  }
+}
+
+/** Where forgotten local files are kept; they are moved here, never deleted. */
+export const forgottenDir = (stateFile: string, nowIso: string): string =>
+  path.join(path.dirname(stateFile), "forgotten", nowIso.slice(0, 10));
+
+function moveAside(abs: string, rel: string, base: string): void {
+  let dest = path.join(base, ...rel.split("/"));
+  for (let n = 2; existsSync(dest); n++) dest = `${path.join(base, ...rel.split("/"))}.${n}`;
+  mkdirSync(path.dirname(dest), { recursive: true });
+  try {
+    renameSync(abs, dest);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
+    copyFileSync(abs, dest);
+    rmSync(abs);
+  }
+}
+
 function loadState(file: string): State {
   try {
     const v: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -136,13 +185,6 @@ export async function syncRoots(o: {
     return path.join(dir, ...parts);
   };
 
-  const readManifest = async (): Promise<{ m: Manifest; etag: string | null }> => {
-    const got = await store.get(objectName(key, MANIFEST_NAME));
-    if (!got) return { m: {}, etag: null };
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(await decrypt(key, got.data)));
-    return { m: (parsed && typeof parsed === "object" ? parsed : {}) as Manifest, etag: got.etag };
-  };
-
   const conflictCopy = (abs: string, rel: string, remote: Uint8Array): string => {
     const ext = abs.endsWith(".md") ? ".md" : ".jsonl";
     const stem = abs.slice(0, -ext.length);
@@ -176,7 +218,7 @@ export async function syncRoots(o: {
   };
 
   const attempt = async (): Promise<void> => {
-    const { m: manifest, etag: manifestEtag } = await readManifest();
+    const { m: manifest, etag: manifestEtag } = await readManifest(store, key);
     const next: Manifest = { ...manifest };
     const etags = new Map((await store.list("o/")).map((x) => [x.name, x.etag]));
     const newState: State = { ...state };
@@ -311,6 +353,32 @@ export async function syncRoots(o: {
         if (!dryRun && remoteEntry) adopt(remoteEntry);
       };
 
+      // Forgotten on some Mac: never downloaded; local copies are moved aside unless they moved on.
+      if (inManifest?.forgotten !== undefined) {
+        if (!L) {
+          record({ kind: "forgotten", rel, moved: false });
+          continue;
+        }
+        let covered = L.sha === inManifest.sha256;
+        if (!covered && hasRemote) {
+          const got = await fetchRemote();
+          if (got) covered = sha(got.data) === L.sha || (abs.endsWith(".jsonl") && isPrefix(L.data, got.data));
+        }
+        if (covered) {
+          if (!dryRun) {
+            if (!localUnchanged()) continue;
+            moveAside(abs, rel, forgottenDir(o.stateFile, o.nowIso));
+            delete newState[rel];
+          }
+          record({ kind: "forgotten", rel, moved: true });
+        } else {
+          // Someone kept working on it: bring it back for everyone.
+          if (!dryRun) await putObject(L.data, hasRemote ? { ifMatch: listed } : { ifNoneMatch: "*" });
+          record({ kind: "upload", rel, revived: true });
+        }
+        continue;
+      }
+
       // Only remote.
       if (!L) {
         if (!hasRemote || !inManifest) continue;
@@ -408,14 +476,7 @@ export async function syncRoots(o: {
 
     if (dryRun) return;
     if (manifestChanged) {
-      const body = Object.fromEntries(Object.entries(next).sort(([a], [b]) => (a < b ? -1 : 1)));
-      const blob = await encrypt(key, new TextEncoder().encode(JSON.stringify(body)));
-      const mname = objectName(key, MANIFEST_NAME);
-      await store.put(
-        mname,
-        blob,
-        manifestEtag === null ? { ifNoneMatch: "*" } : { ifMatch: manifestEtag },
-      );
+      await writeManifest(store, key, next, manifestEtag);
     }
     // State is saved only once the remote manifest agrees with it.
     if (JSON.stringify(newState) !== JSON.stringify(state)) {
@@ -423,13 +484,75 @@ export async function syncRoots(o: {
     }
   };
 
-  for (let i = 1; ; i++) {
-    try {
-      await attempt();
-      break;
-    } catch (e) {
-      if (!(e instanceof PreconditionFailed) || i >= MAX_ATTEMPTS) throw e;
+  await withRetries(attempt);
+  return [...results.values()].sort((a, b) => (a.rel < b.rel ? -1 : 1));
+}
+
+/** Local `.jsonl` plus everything under `<slug>/<id>/`, as profile-prefixed rels. */
+const belongsTo = (rel: string, id: string): boolean => {
+  const parts = rel.split("/").slice(1); // drop the profile
+  return (parts.length === 2 && parts[1] === `${id}.jsonl`) || (parts.length > 2 && parts[1] === id);
+};
+
+export type ForgetResult = { files: { rel: string; local: boolean }[]; movedTo: string };
+
+/**
+ * Marks a session `forgotten` in the manifest, then moves its local files aside.
+ * Bucket objects are kept; with `dryRun` nothing is written.
+ */
+export async function forgetSession(o: {
+  roots: Root[];
+  store: Store;
+  key: string;
+  stateFile: string;
+  id: string;
+  dryRun: boolean;
+  nowIso: string;
+}): Promise<ForgetResult> {
+  const { roots, store, key, id } = o;
+  const local = new Map<string, string>();
+  for (const r of roots) {
+    for (const within of scan(r.dir)) {
+      const rel = `${r.profile}/${within}`;
+      if (belongsTo(rel, id)) local.set(rel, path.join(r.dir, ...within.split("/")));
     }
   }
-  return [...results.values()].sort((a, b) => (a.rel < b.rel ? -1 : 1));
+  const movedTo = forgottenDir(o.stateFile, o.nowIso);
+  const result = (m: Manifest): ForgetResult => ({
+    files: [...new Set([...local.keys(), ...Object.keys(m).filter((r) => belongsTo(r, id))])]
+      .sort()
+      .map((rel) => ({ rel, local: local.has(rel) })),
+    movedTo,
+  });
+  if (o.dryRun) return result((await readManifest(store, key)).m);
+
+  const res = await withRetries(async () => {
+    const { m, etag } = await readManifest(store, key);
+    const next: Manifest = { ...m };
+    const res = result(m);
+    let changed = false;
+    for (const { rel } of res.files) {
+      const have = m[rel];
+      if (have?.forgotten !== undefined) continue;
+      let entry: Entry;
+      if (have) entry = { ...have, forgotten: o.nowIso };
+      else {
+        const data = readFileSync(local.get(rel) as string);
+        entry = { name: objectName(key, rel), sha256: sha(data), size: data.length, forgotten: o.nowIso };
+      }
+      next[rel] = entry;
+      changed = true;
+    }
+    if (changed) await writeManifest(store, key, next, etag);
+    return res;
+  });
+
+  const state = loadState(o.stateFile);
+  for (const { rel } of res.files) {
+    const abs = local.get(rel);
+    if (abs) moveAside(abs, rel, movedTo);
+    delete state[rel];
+  }
+  writeAtomic(o.stateFile, new TextEncoder().encode(JSON.stringify(state, null, 2)));
+  return res;
 }

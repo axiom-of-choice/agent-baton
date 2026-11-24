@@ -238,6 +238,28 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
       process.exitCode = out.exitCode;
     });
   sessions
+    .command("forget")
+    .description("stop syncing a session: mark it forgotten in the bucket and move its local files to <stateDir>/forgotten")
+    .argument("<session-id>", "full session id (the transcript file name without .jsonl)")
+    .option("--yes", "do not ask for confirmation")
+    .option("--dry-run", "list the files, without changing anything")
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .action(async (sessionId: string, opts: { config?: string; yes?: boolean; dryRun?: boolean }) => {
+      const out = await runSessions({
+        sub: "forget",
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        sessionId,
+        yes: opts.yes,
+        dryRun: opts.dryRun,
+        makeStore: deps.makeStore,
+        now: deps.now,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  sessions
     .command("syncthing-setup")
     .description("move each profile's projects folder into the Syncthing folder and leave a symlink")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")

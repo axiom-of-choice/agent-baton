@@ -657,3 +657,89 @@ describe("list", () => {
     expect(data[0].stopped).not.toBeNull();
   });
 });
+
+describe("forget", () => {
+  const ID = "aaaaaaaa-1111-2222-3333-444444444444";
+  const file = () => path.join(home, ".claude", "projects", "p1", `${ID}.jsonl`);
+  const setup = async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    put(file(), "one\n");
+    const store = memoryStore();
+    await run("sync", {}, store);
+    return store;
+  };
+  const backups = () => path.join(state, "forgotten", "2026-11-23", ".claude", "p1", `${ID}.jsonl`);
+
+  it("--yes moves the file aside and the next sync does not bring it back", async () => {
+    const store = await setup();
+    const objects = (await store.list("")).length;
+    const r = await run("forget", { sessionId: ID, yes: true }, store);
+    expect(r).toEqual({ lines: [`forgotten 1 files; 1 local files moved to ${path.join(state, "forgotten", "2026-11-23")}`], exitCode: 0 });
+    expect(existsSync(file())).toBe(false);
+    expect(readFileSync(backups(), "utf8")).toBe("one\n");
+    expect((await store.list("")).length).toBe(objects);
+    expect(existsSync(path.join(state, "sessions-sync.lock"))).toBe(false);
+    const again = await run("sync", {}, store);
+    expect(again.lines).toEqual(["up to date (0 unchanged)"]);
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it("sync on another Mac prints one grouped [forgotten] line", async () => {
+    const store = await setup();
+    await run("forget", { sessionId: ID, yes: true }, store);
+    put(file(), "one\n");
+    const r = await run("sync", {}, store);
+    expect(r.lines).toEqual([`[forgotten] 1 files moved to ${path.join(state, "forgotten", "2026-11-23")}`, "0 uploaded, 0 downloaded, 0 merged, 0 conflicts, 0 unchanged"]);
+    put(file(), "one\n");
+    expect((await run("sync", { quiet: true }, store)).lines).toEqual([]);
+  });
+
+  it("asks first, and a no changes nothing", async () => {
+    const store = await setup();
+    const asked: string[] = [];
+    const no = await run("forget", { sessionId: ID, isTTY: true, confirm: async (m) => (asked.push(m), false) }, store);
+    expect(no).toEqual({ lines: ["nothing forgotten"], exitCode: 0 });
+    expect(asked[0]).toContain("Forget 1 files?");
+    expect(existsSync(file())).toBe(true);
+    const yes = await run("forget", { sessionId: ID, isTTY: true, confirm: async () => true }, store);
+    expect(yes.exitCode).toBe(0);
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it("without a terminal and without --yes it fails", async () => {
+    const store = await setup();
+    const r = await run("forget", { sessionId: ID, isTTY: false }, store);
+    expect(r).toEqual({ lines: ["baton sessions forget needs a terminal or --yes"], exitCode: 1 });
+    expect(existsSync(file())).toBe(true);
+  });
+
+  it("--dry-run lists and changes nothing", async () => {
+    const store = await setup();
+    const man = (await store.list("")).map((o) => o.etag).join();
+    const r = await run("forget", { sessionId: ID, dryRun: true }, store);
+    expect(r.exitCode).toBe(0);
+    expect(r.lines[1]).toBe(`  .claude/p1/${ID}.jsonl`);
+    expect(existsSync(file())).toBe(true);
+    expect((await store.list("")).map((o) => o.etag).join()).toBe(man);
+  });
+
+  it("refuses an open session and an unknown id", async () => {
+    const store = await setup();
+    put(path.join(home, ".claude", "sessions", "4242.json"), JSON.stringify({ pid: 4242, sessionId: ID }));
+    const open = await run("forget", { sessionId: ID, yes: true, isAlive: () => true }, store);
+    expect(open).toEqual({ lines: ["session aaaaaaaa is open in pid 4242; close it first"], exitCode: 1 });
+    expect(existsSync(file())).toBe(true);
+    const unknown = await run("forget", { sessionId: "nope", yes: true }, store);
+    expect(unknown).toEqual({ lines: ["unknown session nope"], exitCode: 1 });
+  });
+
+  it("a live sync lock stops it", async () => {
+    const store = await setup();
+    put(path.join(state, "sessions-sync.lock"), String(process.pid));
+    const r = await run("forget", { sessionId: ID, yes: true }, store);
+    expect(r).toEqual({ lines: [`another sync is running (pid ${process.pid})`], exitCode: 1 });
+    expect(existsSync(file())).toBe(true);
+  });
+});

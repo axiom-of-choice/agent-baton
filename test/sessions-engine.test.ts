@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decrypt, encrypt, generateKey, objectName } from "../src/sessions/crypto.js";
-import { syncRoots, throughSymlink, type Action } from "../src/sessions/engine.js";
+import { forgetSession, syncRoots, throughSymlink, type Action } from "../src/sessions/engine.js";
 import { switchBranch } from "../src/sessions/merge.js";
 import { memoryStore, type Store } from "../src/sessions/store.js";
 
@@ -645,5 +645,128 @@ describe("syncRoots", () => {
         expect(throughSymlink(A.dir, `${PROJ}/memory/x.md`)).toBeUndefined();
       });
     });
+  });
+});
+
+describe("forgetSession", () => {
+  const SUB = path.join(PROJ, SID, "subagents", "agent-1.jsonl");
+  const forget = (m: Mac, store: Store, o: { dryRun?: boolean; id?: string } = {}) =>
+    forgetSession({
+      roots: [{ profile: ".claude", dir: m.dir }],
+      store,
+      key,
+      stateFile: m.state,
+      id: o.id ?? SID,
+      dryRun: o.dryRun ?? false,
+      nowIso: "2026-11-24T10:00:00.000Z",
+    });
+  // sync() runs at 2026-11-23, forget() at 2026-11-24
+  const backup = (m: Mac, rel: string, day = "2026-11-24") =>
+    path.join(path.dirname(m.state), "forgotten", day, ".claude", rel);
+  const objectCount = async (store: Store) => (await store.list("")).length;
+
+  it("A forgets: bucket keeps the objects, A keeps a backup, B forgets on its next sync", async () => {
+    const store = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(A), "l1\nl2\n");
+    put(path.join(A.dir, SUB), "sub\n");
+    put(jsonl(A, "other"), "keep\n");
+    await sync(A, store);
+    await sync(B, store);
+    const before = await objectCount(store);
+
+    const res = await forget(A, store);
+    expect(res.files.map((f) => f.rel)).toEqual([`.claude/${PROJ}/${SID}.jsonl`, `.claude/${SID.length ? PROJ : ""}/${SID}/subagents/agent-1.jsonl`]);
+    expect(existsSync(jsonl(A))).toBe(false);
+    expect(rd(backup(A, `${PROJ}/${SID}.jsonl`))).toBe("l1\nl2\n");
+    expect(rd(jsonl(A, "other"))).toBe("keep\n");
+    expect(await objectCount(store)).toBe(before);
+
+    const a = await sync(A, store);
+    expect(a.filter((x) => x.kind === "forgotten" && x.moved)).toHaveLength(0);
+    expect(existsSync(jsonl(A))).toBe(false);
+
+    const b = await sync(B, store);
+    expect(b.filter((x) => x.kind === "forgotten" && x.moved)).toHaveLength(2);
+    expect(existsSync(jsonl(B))).toBe(false);
+    expect(rd(backup(B, `${PROJ}/${SID}.jsonl`, "2026-11-23"))).toBe("l1\nl2\n");
+    expect(rd(jsonl(B, "other"))).toBe("keep\n");
+    expect(await objectCount(store)).toBe(before);
+  });
+
+  it("a Mac with a shorter prefix forgets it too", async () => {
+    const store = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(A), "l1\n");
+    await sync(A, store);
+    await sync(B, store);
+    put(jsonl(A), "l1\nl2\n");
+    await sync(A, store);
+    await forget(A, store);
+    const b = await sync(B, store);
+    expect(kinds(b)).toEqual([`forgotten:.claude/${PROJ}/${SID}.jsonl`]);
+    expect(existsSync(jsonl(B))).toBe(false);
+  });
+
+  it("B that kept working on the session revives it for everyone", async () => {
+    const store = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(A), "l1\n");
+    await sync(A, store);
+    await sync(B, store);
+    await forget(A, store);
+    put(jsonl(B), "l1\nl2\nl3\n");
+    const b = await sync(B, store);
+    expect(b).toEqual([{ kind: "upload", rel: `.claude/${PROJ}/${SID}.jsonl`, revived: true }]);
+    expect(rd(jsonl(B))).toBe("l1\nl2\nl3\n");
+    const a = await sync(A, store);
+    expect(kinds(a)).toEqual([`download:.claude/${PROJ}/${SID}.jsonl`]);
+    expect(rd(jsonl(A))).toBe("l1\nl2\nl3\n");
+    expect((await sync(B, store)).every((x) => x.kind === "same")).toBe(true);
+  });
+
+  it("a local-only session gets a manifest entry without uploading content", async () => {
+    const store = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(A), "only here\n");
+    await forget(A, store);
+    expect(existsSync(jsonl(A))).toBe(false);
+    expect((await store.list("")).map((o) => o.name)).toEqual([mname()]);
+    put(jsonl(B), "only here\n");
+    const b = await sync(B, store);
+    expect(kinds(b)).toEqual([`forgotten:.claude/${PROJ}/${SID}.jsonl`]);
+    expect(existsSync(jsonl(B))).toBe(false);
+  });
+
+  it("an old manifest without the field still syncs", async () => {
+    const store = memoryStore();
+    const A = mac("A");
+    put(jsonl(A), "l1\n");
+    await sync(A, store);
+    const B = mac("B");
+    expect(kinds(await sync(B, store))).toEqual([`download:.claude/${PROJ}/${SID}.jsonl`]);
+  });
+
+  it("dryRun changes nothing", async () => {
+    const store = memoryStore();
+    const A = mac("A");
+    put(jsonl(A), "l1\n");
+    await sync(A, store);
+    const man = await store.get(mname());
+    const res = await forget(A, store, { dryRun: true });
+    expect(res.files).toHaveLength(1);
+    expect(rd(jsonl(A))).toBe("l1\n");
+    expect((await store.get(mname()))!.etag).toBe(man!.etag);
+  });
+
+  it("an unknown id finds nothing", async () => {
+    const store = memoryStore();
+    const A = mac("A");
+    put(jsonl(A), "l1\n");
+    expect((await forget(A, store, { id: "nope" })).files).toEqual([]);
   });
 });

@@ -3,7 +3,7 @@ import path from "node:path";
 import { branchesOf, switchBranch } from "../sessions/merge.js";
 import { generateKey } from "../sessions/crypto.js";
 import { deviceName } from "../device.js";
-import { type Root, scan, syncRoots } from "../sessions/engine.js";
+import { forgetSession, forgottenDir, type Root, scan, syncRoots } from "../sessions/engine.js";
 import { realRunner } from "../shim/runner.js";
 import { readCredentials, s3Store, type Store } from "../sessions/store.js";
 import { canonicalPath, resolvePath } from "../paths.js";
@@ -13,6 +13,7 @@ import { accountNames, inWorktree, type Listed, listSessions, readLaunches } fro
 import { liveSessions, pidAlive } from "../sessions/live.js";
 import { loadClients } from "./clients.js";
 import { resolveConfigPath } from "./sync.js";
+import { realIsTTY } from "../terminal.js";
 
 export type StoreOptions = {
   endpoint: string;
@@ -23,7 +24,7 @@ export type StoreOptions = {
 };
 
 export type SessionsRequest = {
-  sub: "init" | "sync" | "status" | "syncthing-setup" | "switch" | "list";
+  sub: "init" | "sync" | "status" | "syncthing-setup" | "switch" | "list" | "forget";
   home: string;
   env: NodeJS.ProcessEnv;
   configPath?: string;
@@ -45,6 +46,10 @@ export type SessionsRequest = {
   json?: boolean;
   all?: boolean;
   isAlive?: (pid: number) => boolean;
+  // forget only
+  yes?: boolean;
+  isTTY?: boolean;
+  confirm?: (message: string) => Promise<boolean>;
 };
 
 export type SessionsResult = { lines: string[]; exitCode: number };
@@ -325,6 +330,56 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
   return { ...out, lines: out.lines.map((l) => `${at} ${l}`) };
 }
 
+async function forgetCommand(
+  req: SessionsRequest,
+  roots: LocalRoot[],
+  store: Store,
+  key: string,
+  stateDir: string,
+  stateFile: string,
+): Promise<SessionsResult> {
+  const id = req.sessionId ?? "";
+  const nowIso = (req.now ?? (() => new Date()))().toISOString();
+  const args = { roots, store, key, stateFile, id, nowIso };
+  let plan;
+  try {
+    plan = await forgetSession({ ...args, dryRun: true });
+  } catch (err) {
+    return fail(`forget failed: ${msg(err)}`);
+  }
+  if (id === "" || plan.files.length === 0) return fail(`unknown session ${id}`);
+  const isAlive = req.isAlive ?? pidAlive;
+  const live = liveSessions([path.join(req.home, ".claude"), ...roots.map((r) => path.dirname(r.link))], isAlive).get(id);
+  if (live) return fail(`session ${id.slice(0, 8)} is open in pid ${live.pid}; close it first`);
+
+  const lines = plan.files.map((f) => `  ${f.rel}${f.local ? "" : " (bucket only)"}`);
+  const question = `Forget ${plan.files.length} files?`;
+  if (req.dryRun) return { lines: [`dry run: ${question}`, ...lines], exitCode: 0 };
+  if (!req.yes) {
+    if (!(req.isTTY ?? realIsTTY())) return fail("baton sessions forget needs a terminal or --yes");
+    const ask = req.confirm ?? (async (message: string) => (await import("@inquirer/prompts")).confirm({ message, default: false }));
+    if (!(await ask(`${lines.join("\n")}\n${question}`))) return { lines: ["nothing forgotten"], exitCode: 0 };
+  }
+
+  let lock: ReturnType<typeof takeLock>;
+  try {
+    fs.mkdirSync(stateDir, { recursive: true });
+    lock = takeLock(path.join(stateDir, LOCK_NAME), isAlive);
+  } catch (err) {
+    return fail(`forget failed: ${msg(err)}`);
+  }
+  if ("pid" in lock) return fail(`another sync is running (pid ${lock.pid})`);
+  try {
+    const done = await forgetSession({ ...args, dryRun: false });
+    const moved = done.files.filter((f) => f.local).length;
+    return { lines: [`forgotten ${done.files.length} files; ${moved} local files moved to ${done.movedTo}`], exitCode: 0 };
+  } catch (err) {
+    return fail(`forget failed: ${msg(err)}`);
+  } finally {
+    lock.release();
+  }
+}
+
 async function runLocked(req: SessionsRequest): Promise<SessionsResult> {
   if (req.sub !== "sync" || req.dryRun) return runSessionsUnlocked(req);
   const loaded = loadClients(resolveConfigPath(req.configPath, req.env, req.home), req.home);
@@ -445,6 +500,9 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
     ...creds,
   });
 
+  if (req.sub === "forget") return forgetCommand(req, roots, store, key, stateDir, stateFile);
+
+  const nowIso = (req.now ?? (() => new Date()))().toISOString();
   let actions;
   try {
     if (!req.dryRun) for (const r of roots) if (r.missing) fs.mkdirSync(r.link);
@@ -455,16 +513,20 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
       device: deviceName(req.env),
       stateFile,
       dryRun: req.dryRun === true,
-      nowIso: (req.now ?? (() => new Date()))().toISOString(),
+      nowIso,
     });
   } catch (err) {
     return fail(`sync failed: ${msg(err)}`);
   }
 
   const lines: string[] = [];
-  const counts = { upload: 0, download: 0, merged: 0, conflict: 0, same: 0, symlink: 0 };
+  const counts = { upload: 0, download: 0, merged: 0, conflict: 0, same: 0, symlink: 0, forgotten: 0 };
   const skipped = new Map<string, number>();
   for (const a of actions) {
+    if (a.kind === "forgotten") {
+      if (a.moved) counts.forgotten++;
+      continue;
+    }
     counts[a.kind]++;
     if (a.kind === "same") continue;
     if (a.kind === "symlink") {
@@ -478,12 +540,18 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
       lines.push(
         `[merged] ${a.rel}: ${a.branches} branches; continuing the one from ${hhmm(a.continuing.lastTimestamp)} ("${oneLine(a.continuing.firstUserText, 40)}"); baton sessions switch ${id} for another`,
       );
-    } else if (!req.quiet) lines.push(`[${a.kind}] ${a.rel}`);
+    } else if (!req.quiet) {
+      lines.push(`[${a.kind}] ${a.rel}`);
+      if (a.kind === "upload" && a.revived) lines.push(`[revived] ${a.rel}`);
+    }
   }
   if (!req.quiet) {
+    if (counts.forgotten > 0) {
+      lines.push(`[forgotten] ${counts.forgotten} files moved to ${forgottenDir(stateFile, nowIso)}`);
+    }
     for (const [at, n] of skipped) lines.push(`[skip] ${at}: symlink, not synced (${n} files)`);
     const skip = counts.symlink > 0 ? `, skipped ${counts.symlink}` : "";
-    const changed = counts.upload + counts.download + counts.merged + counts.conflict > 0;
+    const changed = counts.upload + counts.download + counts.merged + counts.conflict + counts.forgotten > 0;
     lines.push(
       changed
         ? `${req.dryRun ? "dry run: " : ""}${counts.upload} uploaded, ${counts.download} downloaded, ${counts.merged} merged, ${counts.conflict} conflicts, ${counts.same} unchanged${skip}`
