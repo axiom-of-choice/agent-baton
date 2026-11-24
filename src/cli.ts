@@ -55,7 +55,9 @@ function addApplyCommand(program: Command, name: string, mode: Mode, description
     });
 }
 
-function parseAccount(value: string): number {
+// A number is a 1-based account index; anything else is an agent-shim identity name.
+function parseAccount(value: string): number | string {
+  if (!/^-?\d+(\.\d+)?$/.test(value)) return value;
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1) throw new InvalidArgumentError("must be a 1-based account number");
   return n;
@@ -66,19 +68,20 @@ function addLaunchCommand(program: Command, name: string, description: string, d
     .command(name)
     .description(description)
     .addOption(new Option("--agent <agent>", "agent to launch").choices(["claude", "opencode"]).default("claude"))
-    .option("--account <n>", "use account n (1-based) without checking the pool", parseAccount)
+    .option("--account <n>", "account number or agent-shim identity name", parseAccount)
     .option("--ignore-budget", "with --account, use a profile even if it is over its budget")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)");
   if (isRun) cmd.allowUnknownOption().usage("[options] [-- <agent args>]");
 
-  cmd.action(async (opts: { agent: Agent; account?: number; config?: string; ignoreBudget?: boolean }, self: Command) => {
+  cmd.action(async (opts: { agent: Agent; account?: number | string; config?: string; ignoreBudget?: boolean }, self: Command) => {
     const req = {
       cwd: deps.cwd,
       home: deps.home,
       env: deps.env,
       configPath: opts.config,
       agent: opts.agent,
-      accountIndex: opts.account,
+      accountIndex: typeof opts.account === "number" ? opts.account : undefined,
+      accountName: typeof opts.account === "string" ? opts.account : undefined,
       ignoreBudget: opts.ignoreBudget,
       passthrough: self.args,
       makeRunner: deps.makeRunner,

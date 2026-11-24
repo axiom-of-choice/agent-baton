@@ -23,6 +23,18 @@ describe("buildLaunch", () => {
     });
   });
 
+  it("pinned subscription launches its identity, not the pool", () => {
+    expect(buildLaunch({ ...common, client: base, agent: "claude", account: sub, pinned: true })).toEqual({
+      cmd: "/bin/agent-shim",
+      args: ["run", "@i1", "--no-pause", "-p", "hi"],
+      env: {},
+    });
+  });
+
+  it("pinned profile still uses CLAUDE_CONFIG_DIR", () => {
+    expect(buildLaunch({ ...common, client: base, agent: "claude", account: prof, pinned: true }).cmd).toBe("claude");
+  });
+
   it("waitForPool adds --wait right after --no-pause, only for a subscription", () => {
     expect(buildLaunch({ ...common, client: base, agent: "claude", account: sub, waitForPool: true }).args).toEqual([
       "run", "@pool:baton-acme", "--no-pause", "--wait", "-p", "hi",

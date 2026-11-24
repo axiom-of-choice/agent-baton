@@ -9,8 +9,10 @@ export function buildLaunch(o: {
   passthrough: string[];
   agentShimBin: string;
   waitForPool?: boolean;
+  // The account was chosen explicitly: launch its identity, not the pool.
+  pinned?: boolean;
 }): Launch {
-  const { client, agent, account, passthrough, agentShimBin, waitForPool } = o;
+  const { client, agent, account, passthrough, agentShimBin, waitForPool, pinned } = o;
 
   if (agent === "opencode") {
     if (!client.opencodeConfig) throw new Error(`client ${client.client} does not enable opencode`);
@@ -24,6 +26,9 @@ export function buildLaunch(o: {
         ? ["--settings", JSON.stringify({ enabledMcpjsonServers: client.mcpApprove })]
         : [];
 
+  if (account.kind === "subscription" && pinned) {
+    return { cmd: agentShimBin, args: ["run", "@" + account.identity, "--no-pause", ...settings, ...passthrough], env: {} };
+  }
   if (account.kind === "subscription") {
     if (!client.pool) throw new Error(`client ${client.client} has no pool`);
     return {

@@ -102,6 +102,32 @@ describe("which", () => {
     expect(out.lines[0]).toBe("client: alpha");
   });
 
+  it("--account number with a subscription launches @identity, not the pool", async () => {
+    writeClients([alpha()]);
+    const out = await which(req({ accountIndex: 1, makeRunner: () => fakeRunner({}) }));
+    expect(out.lines).toEqual([
+      "client: alpha",
+      "account: subscription alpha",
+      `command: agent-shim '["run","@alpha","--no-pause"]'`,
+    ]);
+  });
+
+  it("--account name picks an agent-shim identity outside the client", async () => {
+    writeClients([alpha()]);
+    const list = ok(JSON.stringify([{ name: "alpha", directory: "/d/v" }, { name: "bravo", directory: "/d/b" }]));
+    const out = await which(req({ accountName: "bravo", makeRunner: () => fakeRunner({ "identity list --json": list }) }));
+    expect(out.exitCode).toBe(0);
+    expect(out.lines[1]).toBe("account: subscription bravo");
+    expect(out.lines[2]).toBe(`command: agent-shim '["run","@bravo","--no-pause"]'`);
+  });
+
+  it("--account with an unknown name lists the known identities", async () => {
+    writeClients([alpha()]);
+    const list = ok(JSON.stringify([{ name: "alpha", directory: "/d/v" }, { name: "bravo", directory: "/d/b" }]));
+    const out = await which(req({ accountName: "nope", makeRunner: () => fakeRunner({ "identity list --json": list }) }));
+    expect(out).toEqual({ exitCode: 1, lines: ["unknown account nope; known: alpha, bravo"] });
+  });
+
   it("opencode makes no runner call, with or without --account", async () => {
     writeClients([{ ...alpha(), agents: ["claude", "opencode"], opencodeConfig: path.join(home, "oc.json") }]);
     const runner = fakeRunner(poolFree);

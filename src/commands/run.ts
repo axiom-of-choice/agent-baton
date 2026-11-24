@@ -5,6 +5,7 @@ import type { ResolvedAccount, ResolvedClient } from "../compile/types.js";
 import { buildLaunch, type Launch } from "../launch/build.js";
 import { type AccountOption, type Decision, decideAccount, pickWithoutProbe } from "../launch/choose.js";
 import { type Spend, spendFor } from "../budget/spend.js";
+import { identityDirectories } from "../handoff/hooks.js";
 import { resolveClient } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
@@ -22,6 +23,8 @@ export type LaunchRequest = {
   configPath?: string;
   agent: Agent;
   accountIndex?: number;
+  // agent-shim identity name; wins over accountIndex.
+  accountName?: string;
   passthrough: string[];
   makeRunner: (bin: string) => Runner;
   ignoreBudget?: boolean;
@@ -82,7 +85,13 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
     let account: ResolvedAccount;
     let waitForPool: boolean | undefined;
     let note: string | undefined;
-    if (req.agent === "opencode") {
+    if (req.accountName !== undefined) {
+      const known = [...(await identityDirectories(req, config.agentShimBin)).keys()];
+      if (!known.includes(req.accountName)) {
+        throw new Error(`unknown account ${req.accountName}; known: ${known.join(", ")}`);
+      }
+      account = { kind: "subscription", identity: req.accountName };
+    } else if (req.agent === "opencode") {
       // opencode ignores the agent-shim account, so it never probes the pool.
       ({ account, note } = pickWithoutProbe(client, req.accountIndex));
     } else {
@@ -107,6 +116,7 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
       passthrough: req.passthrough,
       agentShimBin: config.agentShimBin,
       waitForPool,
+      pinned: req.accountName !== undefined || req.accountIndex !== undefined,
     });
     return { ok: true, client, account, launch, note };
   } catch (err) {
