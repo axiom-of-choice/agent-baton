@@ -11,7 +11,9 @@ import { canonicalPath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
 import { loadClients } from "./clients.js";
 import { realAsk, realIsTTY } from "../terminal.js";
+import { recordLaunch } from "../sessions/list.js";
 import { resolveConfigPath } from "./sync.js";
+import path from "node:path";
 
 export type Agent = "claude" | "opencode";
 export type SpawnFn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
@@ -35,7 +37,7 @@ export type LaunchRequest = {
 };
 
 export type Prepared =
-  | { ok: true; client: ResolvedClient; account: ResolvedAccount; launch: Launch; note?: string }
+  | { ok: true; client: ResolvedClient; account: ResolvedAccount; launch: Launch; stateDir: string; note?: string }
   | Failed;
 
 type Failed = { ok: false; lines: string[]; exitCode: number };
@@ -75,7 +77,7 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
         return fail([`cannot read config ${loaded.path}: ${loaded.detail}`], 1);
     }
   }
-  const { config, clients } = loaded;
+  const { config, clients, stateDir } = loaded;
 
   const cwd = fs.realpathSync(req.cwd);
   const client = resolveClient(cwd, clients.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
@@ -118,7 +120,7 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
       waitForPool,
       pinned: req.accountName !== undefined || req.accountIndex !== undefined,
     });
-    return { ok: true, client, account, launch, note };
+    return { ok: true, client, account, launch, stateDir, note };
   } catch (err) {
     return fail([(err as Error).message], 1);
   }
@@ -168,6 +170,11 @@ export async function which(req: LaunchRequest): Promise<{ lines: string[]; exit
   return { lines, exitCode: 0 };
 }
 
+function resumeId(passthrough: string[]): string | undefined {
+  const i = passthrough.indexOf("--resume");
+  return i >= 0 ? passthrough[i + 1] : undefined;
+}
+
 // Resolves to the child's exit code. Errors and notes go to stderr.
 export async function run(req: LaunchRequest, spawnFn: SpawnFn = nodeSpawn, stderr = process.stderr): Promise<number> {
   const p = await prepareLaunch(req, (_client, d) => askUser(req, d, stderr));
@@ -177,7 +184,23 @@ export async function run(req: LaunchRequest, spawnFn: SpawnFn = nodeSpawn, stde
   }
   if (p.note) stderr.write(`note: ${p.note}\n`);
 
+  // Claude does not record which account resumed a session, so baton keeps its own log.
+  const resumed = resumeId(req.passthrough);
+  const pinned = req.accountName !== undefined || req.accountIndex !== undefined;
+  if (resumed && pinned && p.account.kind === "subscription") {
+    try {
+      recordLaunch(path.join(p.stateDir, "launches.jsonl"), {
+        sessionId: resumed,
+        account: p.account.identity,
+        at: new Date().toISOString(),
+      });
+    } catch (err) {
+      stderr.write(`note: cannot record launch: ${(err as Error).message}\n`);
+    }
+  }
+
   const child = spawnFn(p.launch.cmd, p.launch.args, {
+    cwd: req.cwd,
     stdio: "inherit",
     env: { ...req.env, ...p.launch.env },
   });

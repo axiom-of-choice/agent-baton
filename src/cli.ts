@@ -10,6 +10,7 @@ import { type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
 import { importSessions } from "./commands/import-sessions.js";
 import { runSessions, type StoreOptions } from "./commands/sessions.js";
 import type { Store } from "./sessions/store.js";
+import { resume } from "./commands/resume.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
 import { renderStopped } from "./handoff/render.js";
@@ -252,6 +253,30 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
     });
 }
 
+function addResumeCommand(program: Command, deps: CliDeps): void {
+  program
+    .command("resume")
+    .description("pick a session and an account, and continue it from the right folder")
+    .argument("[text]", "only sessions whose title, first message or folder contains this")
+    .option("--account <name>", "agent-shim identity to continue with (default: ask)")
+    .option("--days <n>", "only sessions touched in the last n days", parseDays, 14)
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .action(async (text: string | undefined, opts: { account?: string; days: number; config?: string }) => {
+      process.exitCode = await resume({
+        cwd: deps.cwd,
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        text,
+        account: opts.account,
+        days: opts.days,
+        makeRunner: deps.makeRunner,
+        spawn: deps.spawn,
+        now: deps.now,
+      });
+    });
+}
+
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
@@ -267,6 +292,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   addHandoffCommand(program, deps);
   addImportSessionsCommand(program, deps);
   addSessionsCommand(program, deps);
+  addResumeCommand(program, deps);
   return program;
 }
 

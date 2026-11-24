@@ -1,0 +1,147 @@
+import fs from "node:fs";
+import path from "node:path";
+import { identityDirectories } from "../handoff/hooks.js";
+import { projectDirName } from "../handoff/transcripts.js";
+import type { Listed } from "../sessions/list.js";
+import type { Runner } from "../shim/runner.js";
+import { realIsTTY } from "../terminal.js";
+import { loadClients } from "./clients.js";
+import { type LaunchRequest, run, type SpawnFn } from "./run.js";
+import { collectListed, sessionLine } from "./sessions.js";
+import { resolveConfigPath } from "./sync.js";
+
+export type Prompts = {
+  pickSession: (items: { label: string; value: Listed }[]) => Promise<Listed>;
+  pickAccount: (items: { label: string; value: string }[]) => Promise<string>;
+  askFolder: (defaultDir: string) => Promise<string>;
+};
+
+export type ResumeRequest = {
+  cwd: string;
+  home: string;
+  env: NodeJS.ProcessEnv;
+  configPath?: string;
+  text?: string;
+  account?: string;
+  days?: number;
+  makeRunner: (bin: string) => Runner;
+  spawn: SpawnFn;
+  now?: () => Date;
+  // Injected in tests; defaults are the real terminal and inquirer.
+  isTTY?: boolean;
+  prompts?: Prompts;
+};
+
+const msg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+export function matches(l: Listed, text: string): boolean {
+  const t = text.toLowerCase();
+  return [l.title, l.firstUserText, ...l.cwds].some((f) => f?.toLowerCase().includes(t));
+}
+
+function inFolder(l: Listed, dir: string): boolean {
+  return l.cwds.some((c) => {
+    const rel = path.relative(dir, c);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  });
+}
+
+// Last-used account first, unless the session stopped on a limit: then another one goes first.
+export function accountOptions(names: string[], l: Listed): { label: string; value: string }[] {
+  const last = names.includes(l.account) ? l.account : undefined;
+  const others = names.filter((n) => n !== last);
+  const items = others.map((n) => ({ label: n, value: n }));
+  if (last === undefined) return items;
+  const lastItem = { label: `${last} (last used)`, value: last };
+  return l.stopped ? [...items, lastItem] : [lastItem, ...items];
+}
+
+// Claude looks for a session in the folder named after the cwd, and ignores symlinked transcripts,
+// so a renamed folder gets a hard link there (a copy when linking is impossible, e.g. another volume).
+function linkIntoFolder(l: Listed, dir: string): string | undefined {
+  const target = path.join(path.dirname(path.dirname(l.file)), projectDirName(dir));
+  const link = path.join(target, path.basename(l.file));
+  if (fs.existsSync(link)) {
+    if (fs.statSync(link).ino === fs.statSync(l.file).ino) return undefined;
+    throw new Error(`${link} already exists and is a different file; not overwriting it`);
+  }
+  fs.mkdirSync(target, { recursive: true });
+  try {
+    fs.linkSync(l.file, link);
+    return undefined;
+  } catch (e) {
+    fs.copyFileSync(l.file, link, fs.constants.COPYFILE_EXCL);
+    return `could not hard-link (${(e as NodeJS.ErrnoException).code ?? msg(e)}); copied the transcript to ${link}`;
+  }
+}
+
+export async function resume(req: ResumeRequest, stderr = process.stderr): Promise<number> {
+  const err = (s: string): number => {
+    stderr.write(`${s}\n`);
+    return 1;
+  };
+  if (!(req.isTTY ?? realIsTTY())) {
+    return err("baton resume needs a terminal; use baton sessions list and baton run --account <name> -- --resume <id>");
+  }
+  const prompts = req.prompts ?? (await realPrompts());
+
+  const loaded = loadClients(resolveConfigPath(req.configPath, req.env, req.home), req.home);
+  if (!loaded.ok) return err(loaded.kind === "clients-missing" ? 'run "baton sync" first' : `${loaded.path}: ${loaded.detail}`);
+
+  try {
+    let all = await collectListed(req, loaded.config, loaded.clients, loaded.stateDir);
+    if (req.text) all = all.filter((l) => matches(l, req.text!));
+    if (all.length === 0) return err("no sessions found");
+    // Stable sort: sessions from the current folder first, each group keeps its newest-first order.
+    const here = fs.realpathSync(req.cwd);
+    const ordered = [...all.filter((l) => inFolder(l, here)), ...all.filter((l) => !inFolder(l, here))];
+    const chosen = await prompts.pickSession(ordered.map((l) => ({ label: sessionLine(l, req.home), value: l })));
+
+    let account = req.account;
+    if (account === undefined) {
+      const names = [...(await identityDirectories(req, loaded.config.agentShimBin)).keys()];
+      account = await prompts.pickAccount(accountOptions(names, chosen));
+    }
+
+    let folder = chosen.lastCwd;
+    if (folder === undefined || !chosen.cwdExists) {
+      const answer = await prompts.askFolder(here);
+      folder = path.resolve(req.cwd, answer);
+      if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) return err(`${folder} is not a folder`);
+      folder = fs.realpathSync(folder);
+      const note = linkIntoFolder(chosen, folder);
+      if (note) stderr.write(`note: ${note}\n`);
+    }
+
+    const launch: LaunchRequest = {
+      cwd: folder,
+      home: req.home,
+      env: req.env,
+      configPath: req.configPath,
+      agent: "claude",
+      accountName: account,
+      passthrough: ["--resume", chosen.sessionId],
+      makeRunner: req.makeRunner,
+    };
+    return await run(launch, req.spawn, stderr);
+  } catch (e) {
+    return err(msg(e));
+  }
+}
+
+async function realPrompts(): Promise<Prompts> {
+  const { search, select, input } = await import("@inquirer/prompts");
+  return {
+    pickSession: (items) =>
+      search({
+        message: "Session",
+        pageSize: 15,
+        source: (term) => {
+          const t = (term ?? "").toLowerCase();
+          return items.filter((i) => i.label.toLowerCase().includes(t)).map((i) => ({ name: i.label, value: i.value }));
+        },
+      }),
+    pickAccount: (items) => select({ message: "Account", choices: items.map((i) => ({ name: i.label, value: i.value })) }),
+    askFolder: (def) => input({ message: "Folder was moved or deleted. New folder:", default: def }),
+  };
+}

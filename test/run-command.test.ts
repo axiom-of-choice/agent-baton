@@ -277,3 +277,26 @@ describe("commander passthrough", () => {
     process.exitCode = undefined;
   });
 });
+
+describe("run --resume launch log", () => {
+  const list = ok(JSON.stringify([{ name: "alpha", directory: "/d/v" }, { name: "bravo", directory: "/d/b" }]));
+  const quiet = { write: () => true } as unknown as NodeJS.WriteStream;
+  const child = () => nodeSpawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+  const logFile = () => path.join(home, "state", "launches.jsonl");
+
+  it("records the session and account when the account is pinned", async () => {
+    writeClients([alpha()]);
+    const spawnFn = vi.fn(child);
+    const r = req({ accountName: "bravo", passthrough: ["--resume", "abc-123"], makeRunner: () => fakeRunner({ "identity list --json": list }) });
+    expect(await run(r, spawnFn as never, quiet)).toBe(0);
+    expect(JSON.parse(fs.readFileSync(logFile(), "utf8"))).toMatchObject({ sessionId: "abc-123", account: "bravo" });
+    expect(spawnFn.mock.calls[0]?.[2]).toMatchObject({ cwd });
+  });
+
+  it("records nothing without --account or without --resume", async () => {
+    writeClients([alpha()]);
+    await run(req({ passthrough: ["--resume", "abc-123"] }), vi.fn(child) as never, quiet);
+    await run(req({ accountName: "bravo", passthrough: ["-p", "hi"], makeRunner: () => fakeRunner({ "identity list --json": list }) }), vi.fn(child) as never, quiet);
+    expect(fs.existsSync(logFile())).toBe(false);
+  });
+});

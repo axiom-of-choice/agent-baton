@@ -45,7 +45,7 @@ export function recordLaunch(file: string, l: { sessionId: string; account: stri
   fs.appendFileSync(file, `${JSON.stringify(l)}\n`);
 }
 
-export type Listed = SessionSummary & { account: string; cwdExists: boolean; root: string };
+export type Listed = SessionSummary & { account: string; cwdExists: boolean };
 
 const isDir = (p: string): boolean => {
   try {
@@ -121,7 +121,7 @@ export function listSessions(o: {
     const account =
       launched ??
       (s.owner !== undefined ? (o.names.get(s.owner) ?? s.owner.slice(0, 8)) : (o.profileOf(c.root) ?? "?"));
-    out.push({ ...s, account, cwdExists: s.lastCwd !== undefined && isDir(s.lastCwd), root: c.root });
+    out.push({ ...s, account, cwdExists: s.lastCwd !== undefined && isDir(s.lastCwd) });
   }
   const ts = (l: Listed): number => Date.parse(l.lastTimestamp ?? "") || 0;
   return out.sort((a, b) => ts(b) - ts(a));
