@@ -1,9 +1,10 @@
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { loadClients } from "../commands/clients.js";
 import { resolveClient } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
+import { accountNames, recordLaunch } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
 import { renderStopped } from "./render.js";
 import { findStoppedSessions, type StoppedSession } from "./transcripts.js";
@@ -116,10 +117,76 @@ export function startBackgroundSessionSync(io: HookIo): void {
   }
 }
 
+// Identity name -> directory read straight from ~/.agent-shim/identities. `agent-shim identity list`
+// takes about 210ms, too slow for a SessionStart hook.
+function identityDirsOnDisk(home: string): Map<string, string> {
+  const root = path.join(home, ".agent-shim", "identities");
+  const out = new Map<string, string>();
+  for (const name of readdirSync(root)) out.set(name, path.join(root, name));
+  return out;
+}
+
+const real = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+
+function loginUuid(file: string): string | undefined {
+  try {
+    const uuid = JSON.parse(readFileSync(file, "utf8"))?.oauthAccount?.accountUuid;
+    return typeof uuid === "string" && uuid !== "" ? uuid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Which account started this session: the identity whose dir is CLAUDE_CONFIG_DIR, else the identity
+// that owns the login in that dir (plain `claude` keeps it in ~/.claude.json), else the dir itself.
+export function currentAccount(io: Pick<HookIo, "env" | "home">): string {
+  const dir = io.env.CLAUDE_CONFIG_DIR || path.join(io.home, ".claude");
+  let identities = new Map<string, string>();
+  try {
+    identities = identityDirsOnDisk(io.home);
+  } catch {
+    // no agent-shim identities
+  }
+  const realDir = real(dir);
+  for (const [name, d] of identities) if (real(d) === realDir) return name;
+
+  let uuid = loginUuid(path.join(dir, ".claude.json"));
+  if (uuid === undefined && realDir === real(path.join(io.home, ".claude"))) {
+    uuid = loginUuid(path.join(io.home, ".claude.json"));
+  }
+  const name = uuid === undefined ? undefined : accountNames(identities).get(uuid);
+  if (name !== undefined) return name;
+  return dir === io.home ? "~" : dir.startsWith(`${io.home}${path.sep}`) ? `~${dir.slice(io.home.length)}` : dir;
+}
+
+// Appends {sessionId, account, at, source} to launches.jsonl. Errors are swallowed.
+function recordSessionAccount(io: HookIo, payload: any): void {
+  try {
+    if (typeof payload?.session_id !== "string" || payload.session_id === "") return;
+    const loaded = loadClients(io.configPath, io.home);
+    if (!loaded.ok) return;
+    recordLaunch(path.join(loaded.stateDir, "launches.jsonl"), {
+      sessionId: payload.session_id,
+      account: currentAccount(io),
+      at: io.now().toISOString(),
+      ...(typeof payload.source === "string" ? { source: payload.source } : {}),
+    });
+  } catch {
+    // never fail the session over bookkeeping
+  }
+}
+
 // SessionStart hook: stdout becomes session context. Never throws.
 export async function handoffRead(io: HookIo): Promise<void> {
   try {
     const payload = JSON.parse(await io.stdin());
+    recordSessionAccount(io, payload);
     if (typeof payload.cwd !== "string" || payload.cwd === "") throw new Error("payload has no cwd");
     const text = renderStopped(await stoppedForFolder(io, payload.cwd, payload.session_id));
     if (text) io.stdout(`${text}\n`);

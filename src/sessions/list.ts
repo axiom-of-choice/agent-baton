@@ -40,7 +40,7 @@ export function readLaunches(file: string): Map<string, Launch> {
   return out;
 }
 
-export function recordLaunch(file: string, l: { sessionId: string; account: string; at: string }): void {
+export function recordLaunch(file: string, l: { sessionId: string; account: string; at: string; source?: string }): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, `${JSON.stringify(l)}\n`);
 }

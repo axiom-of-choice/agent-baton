@@ -351,4 +351,77 @@ describe("baton handoff read", () => {
       expect(err).toContain("sessions sync not started");
     });
   });
+
+  describe("account record", () => {
+    const UUID_P = "aaaaaaaa-0000-4000-8000-000000000001";
+    const UUID_B = "bbbbbbbb-0000-4000-8000-000000000002";
+
+    const login = (dir: string, uuid: string) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+    };
+    const identity = (name: string, uuid: string) => login(join(root, ".agent-shim", "identities", name), uuid);
+    const launches = () =>
+      readFileSync(join(state, "launches.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+    async function start(env: Record<string, string> = {}, stdin = payload(proj)) {
+      await handoffRead({
+        stdin: async () => stdin,
+        stdout: () => {},
+        stderr: (t) => (err += t),
+        env,
+        home: root,
+        now: () => new Date(NOW),
+        configPath: join(root, "config.yaml"),
+        makeRunner: () => fakeRunner({}),
+      });
+    }
+
+    beforeEach(() => writeClients([{ kind: "profile", configDir: cfgA }]));
+
+    it("names the identity whose directory is CLAUDE_CONFIG_DIR", async () => {
+      identity("bravo", UUID_B);
+
+      await start({ CLAUDE_CONFIG_DIR: join(root, ".agent-shim", "identities", "bravo") });
+
+      expect(launches()).toEqual([
+        { sessionId: SELF_ID, account: "bravo", at: new Date(NOW).toISOString(), source: "startup" },
+      ]);
+    });
+
+    it("matches plain claude by the login in ~/.claude.json", async () => {
+      identity("personal", UUID_P);
+      writeFileSync(join(root, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: UUID_P } }));
+
+      await start();
+
+      expect(launches()[0].account).toBe("personal");
+    });
+
+    it("falls back to the directory for a profile without a Claude login", async () => {
+      identity("personal", UUID_P);
+
+      await start({ CLAUDE_CONFIG_DIR: join(root, ".claude-gcp") });
+
+      expect(launches()[0].account).toBe("~/.claude-gcp");
+    });
+
+    it("does not break the hook when .claude.json is broken", async () => {
+      mkdirSync(join(root, ".agent-shim", "identities", "x"), { recursive: true });
+      writeFileSync(join(root, ".agent-shim", "identities", "x", ".claude.json"), "{nope");
+      writeFileSync(join(root, ".claude.json"), "{nope");
+      transcript(cfgA, "stopped", stoppedFx);
+
+      await start();
+
+      expect(launches()[0].account).toBe("~/.claude");
+      expect(err).toBe("");
+    });
+
+    it("records nothing without a session id", async () => {
+      await start({}, JSON.stringify({ cwd: proj }));
+
+      expect(() => readFileSync(join(state, "launches.jsonl"))).toThrow();
+    });
+  });
 });
