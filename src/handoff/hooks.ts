@@ -104,7 +104,7 @@ export function startBackgroundSessionSync(io: HookIo): void {
       const spawnFn: SpawnFn = io.spawn ?? ((command, args, options) => nodeSpawn(command, args, options));
       const script = io.argv1 ?? process.argv[1];
       if (!script) throw new Error("no script path to run");
-      const child = spawnFn(io.execPath ?? process.execPath, [script, "sessions", "sync", "--quiet"], {
+      const child = spawnFn(io.execPath ?? process.execPath, [script, "sessions", "sync", "--quiet", "--timestamp"], {
         detached: true,
         stdio: ["ignore", fd, fd],
       });

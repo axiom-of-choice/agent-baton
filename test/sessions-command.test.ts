@@ -183,6 +183,73 @@ describe("sync", () => {
     expect(r.lines[0]).toMatch(/^\[conflict\] \.claude\/p1\/memory\/a\.md -> /);
   });
 
+  describe("lock", () => {
+    const lockFile = () => path.join(state, "sessions-sync.lock");
+    const setup = () => {
+      writeConfig(bucketYaml());
+      writeCreds();
+      put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
+    };
+    const untouched = (): Store => ({
+      get: async () => { throw new Error("store touched"); },
+      list: async () => { throw new Error("store touched"); },
+      put: async () => { throw new Error("store touched"); },
+    });
+
+    it("a live lock makes the second sync leave without touching the store", async () => {
+      setup();
+      await run("init");
+      put(lockFile(), "4242");
+      const quiet = await run("sync", { quiet: true, isAlive: (p) => p === 4242 }, untouched());
+      expect(quiet).toEqual({ lines: [], exitCode: 0 });
+      const loud = await run("sync", { isAlive: (p) => p === 4242 }, untouched());
+      expect(loud).toEqual({ lines: ["another sync is running (pid 4242)"], exitCode: 1 });
+      expect(readFileSync(lockFile(), "utf8")).toBe("4242");
+    });
+
+    it("replaces a lock whose pid is dead or whose content is broken, and removes it after", async () => {
+      setup();
+      await run("init");
+      for (const content of ["4242", "garbage"]) {
+        put(lockFile(), content);
+        const store = memoryStore();
+        const r = await run("sync", { isAlive: () => false }, store);
+        expect(r.exitCode).toBe(0);
+        expect((await store.list("")).length).toBeGreaterThan(0);
+        expect(existsSync(lockFile())).toBe(false);
+      }
+    });
+
+    it("removes the lock when the sync fails", async () => {
+      setup();
+      await run("init");
+      const r = await run("sync", {}, untouched());
+      expect(r.exitCode).toBe(1);
+      expect(r.lines[0]).toContain("sync failed");
+      expect(existsSync(lockFile())).toBe(false);
+    });
+
+    it("--dry-run ignores the lock", async () => {
+      setup();
+      await run("init");
+      put(lockFile(), "4242");
+      const r = await run("sync", { dryRun: true, isAlive: () => true });
+      expect(r.exitCode).toBe(0);
+    });
+  });
+
+  it("--timestamp starts every line with the ISO time", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
+    const r = await run("sync", { timestamp: true });
+    expect(r.lines).toEqual([
+      "2026-11-23T15:41:56.123Z [upload] .claude/p1/a.jsonl",
+      "2026-11-23T15:41:56.123Z 1 uploaded, 0 downloaded, 0 merged, 0 conflicts, 0 unchanged",
+    ]);
+  });
+
   it("says up to date when nothing moved, and --quiet still prints nothing", async () => {
     writeConfig(bucketYaml());
     writeCreds();

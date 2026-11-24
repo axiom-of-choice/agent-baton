@@ -304,6 +304,32 @@ describe("syncRoots", () => {
     expect(rd(jsonl(check, "cccc"))).toBe("from-C\n");
   });
 
+  it("retries when an object changes between read and write", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(A), "l1\n");
+    await sync(A, inner);
+    await sync(B, inner);
+    put(jsonl(B), "l1\nfrom-B\n");
+    put(jsonl(A), "l1\nfrom-A\n");
+    const oname = objectName(key, `.claude/${PROJ}/${SID}.jsonl`);
+    let fired = false;
+    const { store } = spy(inner, async (name) => {
+      if (name === oname && !fired) {
+        fired = true;
+        await sync(A, inner); // wins the race for the object
+      }
+    });
+    await sync(B, store);
+    expect(fired).toBe(true);
+    await consistent(inner);
+    const check = mac("check");
+    await sync(check, inner);
+    expect(rd(jsonl(check))).toContain("from-A");
+    expect(rd(jsonl(check))).toContain("from-B");
+  });
+
   it("dryRun writes nothing, locally or remotely", async () => {
     const inner = memoryStore();
     const A = mac("A");

@@ -276,7 +276,7 @@ describe("baton handoff read", () => {
       expect(spawned).toHaveLength(1);
       const [call] = spawned;
       expect(call.command).toBe("/usr/local/bin/node");
-      expect(call.args).toEqual(["/opt/baton/dist/cli.js", "sessions", "sync", "--quiet"]);
+      expect(call.args).toEqual(["/opt/baton/dist/cli.js", "sessions", "sync", "--quiet", "--timestamp"]);
       expect(call.options.detached).toBe(true);
       const stdio = call.options.stdio as unknown[];
       expect(stdio[0]).toBe("ignore");

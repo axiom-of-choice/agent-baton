@@ -29,6 +29,7 @@ export type SessionsRequest = {
   configPath?: string;
   dryRun?: boolean;
   quiet?: boolean;
+  timestamp?: boolean;
   switch?: boolean;
   sessionId?: string;
   to?: number;
@@ -289,7 +290,63 @@ function readKey(file: string): string {
   return fs.readFileSync(file, "utf8").trim();
 }
 
+// One sync per machine: parallel ones lose conditional writes against each other.
+const LOCK_NAME = "sessions-sync.lock";
+
+function takeLock(file: string, isAlive: (pid: number) => boolean): { release: () => void } | { pid: number } {
+  for (let i = 0; i < 2; i++) {
+    try {
+      const fd = fs.openSync(file, "wx");
+      try {
+        fs.writeSync(fd, String(process.pid));
+      } finally {
+        fs.closeSync(fd);
+      }
+      return { release: () => fs.rmSync(file, { force: true }) };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
+    let pid = Number.NaN;
+    try {
+      pid = Number.parseInt(fs.readFileSync(file, "utf8").trim(), 10);
+    } catch {
+      /* vanished or unreadable: try again */
+    }
+    if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) return { pid };
+    fs.rmSync(file, { force: true });
+  }
+  throw new Error(`cannot take ${file}`);
+}
+
 export async function runSessions(req: SessionsRequest): Promise<SessionsResult> {
+  const out = await runLocked(req);
+  if (!req.timestamp) return out;
+  const at = (req.now ?? (() => new Date()))().toISOString();
+  return { ...out, lines: out.lines.map((l) => `${at} ${l}`) };
+}
+
+async function runLocked(req: SessionsRequest): Promise<SessionsResult> {
+  if (req.sub !== "sync" || req.dryRun) return runSessionsUnlocked(req);
+  const loaded = loadClients(resolveConfigPath(req.configPath, req.env, req.home), req.home);
+  if (!loaded.ok || (loaded.config.sessions?.mode ?? "bucket") === "syncthing") return runSessionsUnlocked(req);
+  let lock: ReturnType<typeof takeLock>;
+  try {
+    fs.mkdirSync(loaded.stateDir, { recursive: true });
+    lock = takeLock(path.join(loaded.stateDir, LOCK_NAME), req.isAlive ?? pidAlive);
+  } catch (err) {
+    return fail(`sync failed: ${msg(err)}`);
+  }
+  if ("pid" in lock) {
+    return req.quiet ? { lines: [], exitCode: 0 } : fail(`another sync is running (pid ${lock.pid})`);
+  }
+  try {
+    return await runSessionsUnlocked(req);
+  } finally {
+    lock.release();
+  }
+}
+
+async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult> {
   const configPath = resolveConfigPath(req.configPath, req.env, req.home);
   const loaded = loadClients(configPath, req.home);
   if (!loaded.ok) return fail(`${loaded.kind}: ${loaded.path}: ${loaded.detail.split("\n")[0]}`);

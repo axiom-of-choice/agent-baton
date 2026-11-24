@@ -168,9 +168,10 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
       .description(description)
       .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)");
     if (withFlags) {
-      cmd.option("--dry-run", "show what would change, without writing").option("--quiet", "print only conflicts and errors");
+      cmd.option("--dry-run", "show what would change, without writing").option("--quiet", "print only conflicts and errors")
+        .option("--timestamp", "start every output line with the time (for log files)");
     }
-    cmd.action(async (opts: { config?: string; dryRun?: boolean; quiet?: boolean }) => {
+    cmd.action(async (opts: { config?: string; dryRun?: boolean; quiet?: boolean; timestamp?: boolean }) => {
       const out = await runSessions({
         sub: name as "init" | "sync" | "status",
         home: deps.home,
@@ -178,6 +179,7 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
         configPath: opts.config,
         dryRun: opts.dryRun,
         quiet: opts.quiet,
+        timestamp: opts.timestamp,
         makeStore: deps.makeStore,
         now: deps.now,
       });
