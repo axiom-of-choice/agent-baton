@@ -57,7 +57,8 @@ export function summarize(file: string, text: string): SessionSummary {
     }
     if (firstUserText === undefined && e.type === "user" && e.isMeta !== true) {
       const t = userText(e).trim();
-      if (t !== "") firstUserText = t.slice(0, 80);
+      // Raw markup (<command-message>, <task-notification>, <local-command-...>) is not something the user typed.
+      if (t !== "" && !t.startsWith("<")) firstUserText = t.slice(0, 80);
     }
   }
 

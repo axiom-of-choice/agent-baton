@@ -214,9 +214,10 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
     .option("--days <n>", "only sessions touched in the last n days", parseDays, 14)
     .option("--stopped", "only sessions that stopped on a usage limit")
     .option("--here", "only sessions that ran in the current directory or below it")
+    .option("--all", "include subagent worktree sessions")
     .option("--json", "print the full records as JSON")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
-    .action(async (opts: { days: number; stopped?: boolean; here?: boolean; json?: boolean; config?: string }) => {
+    .action(async (opts: { days: number; stopped?: boolean; here?: boolean; all?: boolean; json?: boolean; config?: string }) => {
       const out = await runSessions({
         sub: "list",
         home: deps.home,
@@ -227,6 +228,7 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
         now: deps.now,
         days: opts.days,
         stopped: opts.stopped,
+        all: opts.all,
         here: opts.here,
         json: opts.json,
       });

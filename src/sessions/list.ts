@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { projectDirName } from "../handoff/transcripts.js";
 import { type SessionSummary, summarize } from "./summary.js";
 
 export type AccountNames = Map<string, string>; // accountUuid -> agent-shim identity name
@@ -55,6 +56,10 @@ const isDir = (p: string): boolean => {
   }
 };
 
+// Subagent worktrees live under <repo>/.claude/worktrees/ and would flood the list.
+export const inWorktree = (l: Pick<SessionSummary, "lastCwd">): boolean =>
+  l.lastCwd !== undefined && l.lastCwd.split(path.sep).join("/").includes("/.claude/worktrees/");
+
 export function listSessions(o: {
   roots: string[];
   names: AccountNames;
@@ -100,23 +105,37 @@ export function listSessions(o: {
   // Real files first, so a symlink to one of them is the duplicate.
   candidates.sort((a, b) => Number(a.link) - Number(b.link));
 
-  const seen = new Set<string>();
-  const out: Listed[] = [];
+  // A hard-linked transcript (a renamed folder) shows up in two slug dirs: one entry per (dev, ino).
+  const groups = new Map<string, typeof candidates>();
   for (const c of candidates) {
-    let real: string;
-    let mtimeMs: number;
+    try {
+      const st = fs.statSync(c.file);
+      const key = `${st.dev}:${st.ino}`;
+      const g = groups.get(key);
+      if (g) g.push(c);
+      else groups.set(key, [c]);
+    } catch {
+      // unreadable or dangling link
+    }
+  }
+
+  const out: Listed[] = [];
+  for (const [, group] of groups) {
+    const c = group[0]!;
     let text: string;
     try {
-      real = fs.realpathSync(c.file);
-      if (seen.has(real)) continue;
-      mtimeMs = fs.statSync(c.file).mtimeMs;
+      const mtimeMs = fs.statSync(c.file).mtimeMs;
       if (o.sinceMs !== undefined && mtimeMs < o.sinceMs) continue;
       text = fs.readFileSync(c.file, "utf8");
     } catch {
       continue;
     }
-    seen.add(real);
     const s = summarize(c.file, text);
+    if (s.lastCwd !== undefined) {
+      const slug = projectDirName(s.lastCwd);
+      const home = group.find((g) => path.basename(path.dirname(g.file)) === slug);
+      if (home) s.file = home.file;
+    }
     const launched = o.launches?.get(s.sessionId)?.account;
     const account =
       launched ??

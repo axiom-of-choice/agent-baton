@@ -492,6 +492,28 @@ describe("list", () => {
     expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {2}LIMIT {2}~\/gone \(moved\) {2}A title {2}bbbbbbbb$/);
   });
 
+  it("hides subagent worktree sessions unless --all", async () => {
+    const { makeRunner } = setup();
+    const wt = path.join(home, "repo", ".claude", "worktrees", "agent-1");
+    mkdirSync(wt, { recursive: true });
+    sess(path.join(home, "id", "bravo"), "cccccccc-3333", [
+      { type: "user", timestamp: "2026-11-23T07:00:00.000Z", cwd: wt, message: { content: "in worktree" } },
+    ]);
+    expect((await req({ makeRunner })).lines).toHaveLength(2);
+    const all = await req({ makeRunner, all: true });
+    expect(all.lines).toHaveLength(3);
+    expect(all.lines.join("\n")).toContain("cccccccc");
+  });
+
+  it("shows ? instead of an identity projects path when nothing names the account", async () => {
+    const { makeRunner } = setup();
+    sess(path.join(home, "id", "bravo"), "dddddddd-4444", [
+      { type: "user", timestamp: "2026-11-23T07:00:00.000Z", cwd: home, message: { content: "no owner" } },
+    ]);
+    const out = await req({ makeRunner });
+    expect(out.lines.find((l) => l.includes("dddddddd"))).toMatch(/\d\d:\d\d {2}\? {2}/);
+  });
+
   it("--stopped keeps only the limit session", async () => {
     const { makeRunner } = setup();
     const out = await req({ makeRunner, stopped: true });

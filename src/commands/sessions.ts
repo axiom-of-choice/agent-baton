@@ -9,7 +9,7 @@ import { readCredentials, s3Store, type Store } from "../sessions/store.js";
 import { canonicalPath, resolvePath } from "../paths.js";
 import { identityDirectories } from "../handoff/hooks.js";
 import type { Runner } from "../shim/runner.js";
-import { accountNames, type Listed, listSessions, readLaunches } from "../sessions/list.js";
+import { accountNames, inWorktree, type Listed, listSessions, readLaunches } from "../sessions/list.js";
 import { loadClients } from "./clients.js";
 import { resolveConfigPath } from "./sync.js";
 
@@ -41,6 +41,7 @@ export type SessionsRequest = {
   stopped?: boolean;
   here?: boolean;
   json?: boolean;
+  all?: boolean;
 };
 
 export type SessionsResult = { lines: string[]; exitCode: number };
@@ -214,10 +215,12 @@ export async function collectListed(
 ): Promise<Listed[]> {
   const { roots, identities } = await sessionRoots(config, clients, req.makeRunner ?? realRunner);
   const nowMs = (req.now ?? (() => new Date()))().getTime();
+  // Identity projects folders are all symlinks to ~/.claude/projects, so they say nothing about the account.
+  const identityRoots = new Set([...identities.values()].map((d) => path.join(d, "projects")));
   return listSessions({
     roots,
     names: accountNames(identities),
-    profileOf: (root) => tilde(path.dirname(root), req.home),
+    profileOf: (root) => (identityRoots.has(root) ? undefined : tilde(path.dirname(root), req.home)),
     sinceMs: nowMs - (req.days ?? 14) * 86_400_000,
     launches: readLaunches(path.join(stateDir, "launches.jsonl")),
   });
@@ -235,7 +238,7 @@ async function listCommand(
   } catch (err) {
     return fail(msg(err));
   }
-  let out = all;
+  let out = req.all ? all : all.filter((l) => !inWorktree(l));
   if (req.stopped) out = out.filter((l) => l.stopped);
   if (req.here) {
     const here = req.cwd ?? process.cwd();

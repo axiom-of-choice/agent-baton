@@ -119,6 +119,16 @@ describe("resume", () => {
     expect(p.pickSession.mock.calls[0]![0]).toHaveLength(1);
   });
 
+  it("never offers subagent worktree sessions", async () => {
+    const wt = path.join(proj, ".claude", "worktrees", "agent-1");
+    fs.mkdirSync(wt, { recursive: true });
+    session("44444444-dddd", wt);
+    session(ID, proj);
+    const p = prompts();
+    await resume(req({ prompts: p }), quiet);
+    expect(p.pickSession.mock.calls[0]![0].map((i) => i.value.sessionId)).toEqual([ID]);
+  });
+
   it("puts sessions of the current folder first", async () => {
     const other = path.join(home, "alpha", "other");
     fs.mkdirSync(other);

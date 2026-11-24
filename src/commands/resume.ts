@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { identityDirectories } from "../handoff/hooks.js";
 import { projectDirName } from "../handoff/transcripts.js";
-import type { Listed } from "../sessions/list.js";
+import { inWorktree, type Listed } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
 import { realIsTTY } from "../terminal.js";
 import { loadClients } from "./clients.js";
@@ -89,7 +89,7 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
   if (!loaded.ok) return err(loaded.kind === "clients-missing" ? 'run "baton sync" first' : `${loaded.path}: ${loaded.detail}`);
 
   try {
-    let all = await collectListed(req, loaded.config, loaded.clients, loaded.stateDir);
+    let all = (await collectListed(req, loaded.config, loaded.clients, loaded.stateDir)).filter((l) => !inWorktree(l));
     if (req.text) all = all.filter((l) => matches(l, req.text!));
     if (all.length === 0) return err("no sessions found");
     // Stable sort: sessions from the current folder first, each group keeps its newest-first order.

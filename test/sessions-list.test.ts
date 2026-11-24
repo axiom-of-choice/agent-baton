@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { accountNames, listSessions, readLaunches, recordLaunch } from "../src/sessions/list.js";
+import { projectDirName } from "../src/handoff/transcripts.js";
+import { accountNames, inWorktree, listSessions, readLaunches, recordLaunch } from "../src/sessions/list.js";
 
 let tmp: string;
 beforeEach(() => {
@@ -54,6 +55,19 @@ describe("listSessions", () => {
     expect(out[0]?.file).toBe(real);
   });
 
+  it("lists a hard-linked transcript once, under the slug of its last folder", () => {
+    const root = path.join(tmp, "projects");
+    const cwd = path.join(tmp, "new-name");
+    const slug = projectDirName(cwd);
+    const first = session(root, "-aaa", "s1", { ts: "2026-11-20T10:00:00Z", cwd });
+    mkdirSync(path.join(root, slug));
+    const home = path.join(root, slug, "s1.jsonl");
+    linkSync(first, home);
+    const out = listSessions({ ...base, roots: [root] });
+    expect(out).toHaveLength(1);
+    expect(out[0]?.file).toBe(home);
+  });
+
   it("falls back to the first 8 chars of an unknown account uuid", () => {
     const root = path.join(tmp, "projects");
     session(root, "-a", "s1", { owner: "abcdef1234567890", ts: "2026-11-20T10:00:00Z" });
@@ -87,6 +101,14 @@ describe("listSessions", () => {
     session(root, "-a", "s1", { owner: "uuid-bravo", ts: "2026-11-20T10:00:00Z" });
     const launches = new Map([["s1", { account: "personal", at: "2026-11-21T00:00:00Z" }]]);
     expect(listSessions({ ...base, roots: [root], launches })[0]?.account).toBe("personal");
+  });
+});
+
+describe("inWorktree", () => {
+  it("matches folders under .claude/worktrees only", () => {
+    expect(inWorktree({ lastCwd: "/r/app/.claude/worktrees/agent-1" })).toBe(true);
+    expect(inWorktree({ lastCwd: "/r/app" })).toBe(false);
+    expect(inWorktree({ lastCwd: undefined })).toBe(false);
   });
 });
 

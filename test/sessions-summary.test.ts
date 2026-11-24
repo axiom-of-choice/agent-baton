@@ -76,4 +76,16 @@ describe("summarize", () => {
       stopped: null,
     });
   });
+
+  it("skips user messages that start with markup when choosing firstUserText", () => {
+    const user = (text: string) => entry({ type: "user", timestamp: "2026-11-24T10:00:00Z", message: { content: text } });
+    const text = [
+      user("<command-message>init</command-message>"),
+      user("<task-notification>done</task-notification>"),
+      user("<local-command-stdout>x</local-command-stdout>"),
+      user("fix the login"),
+    ].join("\n");
+    expect(summarize("/r/p/x.jsonl", text).firstUserText).toBe("fix the login");
+    expect(summarize("/r/p/x.jsonl", user("<command-message>init</command-message>")).firstUserText).toBeUndefined();
+  });
 });
