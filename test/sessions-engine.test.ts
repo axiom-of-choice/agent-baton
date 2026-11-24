@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decrypt, encrypt, generateKey, objectName } from "../src/sessions/crypto.js";
-import { syncRoots, type Action } from "../src/sessions/engine.js";
+import { syncRoots, throughSymlink, type Action } from "../src/sessions/engine.js";
 import { switchBranch } from "../src/sessions/merge.js";
 import { memoryStore, type Store } from "../src/sessions/store.js";
 
@@ -543,6 +543,81 @@ describe("syncRoots", () => {
       await sync(B, inner);
       expect(rd(jsonl(B))).toBe("v1\nv2\n");
       await consistent(inner);
+    });
+  });
+
+  describe("symlinked folders", () => {
+    const relMemory = `.claude/${PROJ}/memory/x.md`;
+    /** Replaces <mac>/<PROJ>/memory with a symlink to `target`. */
+    const linkMemory = (m: Mac, target: string) => {
+      rmSync(path.join(m.dir, PROJ, "memory"), { recursive: true });
+      symlinkSync(target, path.join(m.dir, PROJ, "memory"));
+    };
+
+    it("does not read, upload or overwrite through a symlinked memory folder", async () => {
+      const inner = memoryStore();
+      const A = mac("A");
+      put(memory(A, "x.md"), "v1");
+      await sync(A, inner);
+      const external = path.join(tmp, "shared-memory");
+      put(path.join(external, "x.md"), "v2");
+      linkMemory(A, external);
+
+      const { store, puts } = spy(inner);
+      const res = await sync(A, store);
+      expect(res).toEqual([{ kind: "symlink", rel: relMemory, link: `${PROJ}/memory` }]);
+      expect(rd(path.join(external, "x.md"))).toBe("v2");
+      expect(puts).toEqual([]);
+    });
+
+    it("does not download into a symlinked folder", async () => {
+      const inner = memoryStore();
+      const A = mac("A");
+      put(memory(A, "x.md"), "v1");
+      await sync(A, inner);
+      const B = mac("B");
+      const external = path.join(tmp, "other-shared");
+      mkdirSync(external);
+      linkMemory(B, external);
+
+      const res = await sync(B, inner);
+      expect(res.map((a) => a.kind)).toEqual(["symlink"]);
+      expect(existsSync(path.join(external, "x.md"))).toBe(false);
+    });
+
+    it("still syncs ordinary files in the same root", async () => {
+      const inner = memoryStore();
+      const A = mac("A");
+      put(memory(A, "x.md"), "v1");
+      await sync(A, inner);
+      linkMemory(A, path.join(tmp, "elsewhere"));
+      put(jsonl(A), "l1\n");
+      const res = await sync(A, inner);
+      expect(kinds(res).sort()).toEqual([`symlink:${relMemory}`, `upload:.claude/${PROJ}/${SID}.jsonl`]);
+    });
+
+    describe("throughSymlink", () => {
+      it("returns undefined without a symlink", () => {
+        const A = mac("A");
+        expect(throughSymlink(A.dir, `${PROJ}/memory/x.md`)).toBeUndefined();
+      });
+
+      it("returns the first symlinked component", () => {
+        const A = mac("A");
+        linkMemory(A, path.join(tmp, "elsewhere"));
+        expect(throughSymlink(A.dir, `${PROJ}/memory/x.md`)).toBe(`${PROJ}/memory`);
+      });
+
+      it("returns undefined when a component does not exist", () => {
+        const A = mac("A");
+        expect(throughSymlink(A.dir, "nope/memory/x.md")).toBeUndefined();
+      });
+
+      it("ignores a symlink as the final component", () => {
+        const A = mac("A");
+        symlinkSync(path.join(tmp, "t"), memory(A, "x.md"));
+        expect(throughSymlink(A.dir, `${PROJ}/memory/x.md`)).toBeUndefined();
+      });
     });
   });
 });

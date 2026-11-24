@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -18,7 +19,8 @@ export type Root = { profile: string; dir: string };
 export type Action =
   | { kind: "upload" | "download" | "same"; rel: string }
   | { kind: "conflict"; rel: string; savedAs: string }
-  | { kind: "merged"; rel: string; branches: number; continuing: Branch };
+  | { kind: "merged"; rel: string; branches: number; continuing: Branch }
+  | { kind: "symlink"; rel: string; link: string };
 
 type Entry = { name: string; sha256: string; size: number };
 type Manifest = Record<string, Entry>;
@@ -59,6 +61,21 @@ export function scan(dir: string, base = ""): string[] {
     else if (e.isFile() && eligible(within)) out.push(within);
   }
   return out;
+}
+
+/** First directory component of `rel` under `dir` that is a symlink, relative to `dir`. */
+export function throughSymlink(dir: string, rel: string): string | undefined {
+  const parts = rel.split("/").slice(0, -1);
+  let cur = "";
+  for (const p of parts) {
+    cur = cur ? `${cur}/${p}` : p;
+    try {
+      if (lstatSync(path.join(dir, cur)).isSymbolicLink()) return cur;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function writeAtomic(abs: string, data: Uint8Array, mode = 0o600): void {
@@ -181,6 +198,14 @@ export async function syncRoots(o: {
 
     const rels = [...new Set([...local.keys(), ...Object.keys(manifest)])].sort();
     for (const rel of rels) {
+      // A symlinked folder (e.g. memory -> shared dir) would make writes land outside the profile.
+      const slash = rel.indexOf("/");
+      const rootDir = slash > 0 ? rootOf.get(rel.slice(0, slash)) : undefined;
+      const link = rootDir ? throughSymlink(rootDir, rel.slice(slash + 1)) : undefined;
+      if (link !== undefined) {
+        record({ kind: "symlink", rel, link });
+        continue;
+      }
       const L = local.get(rel);
       const abs = L?.abs ?? absOf(rel);
       if (!abs) continue; // remote path that is not ours or not safe

@@ -193,6 +193,26 @@ describe("sync", () => {
     expect((await run("sync", { quiet: true }, store)).lines).toEqual([]);
   });
 
+  it("groups files behind a symlinked folder into one [skip] line", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    const mem = path.join(home, ".claude", "projects", "p1", "memory");
+    put(path.join(mem, "a.md"), "a\n");
+    put(path.join(mem, "b.md"), "b\n");
+    const store = memoryStore();
+    await run("sync", {}, store);
+    const external = path.join(home, "shared-memory");
+    put(path.join(external, "a.md"), "other\n");
+    rmSync(mem, { recursive: true });
+    symlinkSync(external, mem);
+
+    const expected = ["[skip] .claude/p1/memory: symlink, not synced (2 files)", "up to date (0 unchanged, skipped 2)"];
+    expect((await run("sync", {}, store)).lines).toEqual(expected);
+    expect((await run("sync", { dryRun: true }, store)).lines).toEqual(expected);
+    expect(readFileSync(path.join(external, "a.md"), "utf8")).toBe("other\n");
+  });
+
   it("downloads into a profile dir that has no projects folder yet", async () => {
     const gcp = path.join(home, ".claude-gcp");
     mkdirSync(gcp);

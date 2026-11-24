@@ -301,10 +301,16 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
   }
 
   const lines: string[] = [];
-  const counts = { upload: 0, download: 0, merged: 0, conflict: 0, same: 0 };
+  const counts = { upload: 0, download: 0, merged: 0, conflict: 0, same: 0, symlink: 0 };
+  const skipped = new Map<string, number>();
   for (const a of actions) {
     counts[a.kind]++;
     if (a.kind === "same") continue;
+    if (a.kind === "symlink") {
+      const at = `${a.rel.slice(0, a.rel.indexOf("/"))}/${a.link}`;
+      skipped.set(at, (skipped.get(at) ?? 0) + 1);
+      continue;
+    }
     if (a.kind === "conflict") lines.push(`[conflict] ${a.rel} -> ${a.savedAs}`);
     else if (a.kind === "merged") {
       const id = path.posix.basename(a.rel).replace(/\.jsonl$/, "");
@@ -314,11 +320,13 @@ export async function runSessions(req: SessionsRequest): Promise<SessionsResult>
     } else if (!req.quiet) lines.push(`[${a.kind}] ${a.rel}`);
   }
   if (!req.quiet) {
+    for (const [at, n] of skipped) lines.push(`[skip] ${at}: symlink, not synced (${n} files)`);
+    const skip = counts.symlink > 0 ? `, skipped ${counts.symlink}` : "";
     const changed = counts.upload + counts.download + counts.merged + counts.conflict > 0;
     lines.push(
       changed
-        ? `${req.dryRun ? "dry run: " : ""}${counts.upload} uploaded, ${counts.download} downloaded, ${counts.merged} merged, ${counts.conflict} conflicts, ${counts.same} unchanged`
-        : `up to date (${counts.same} unchanged)`,
+        ? `${req.dryRun ? "dry run: " : ""}${counts.upload} uploaded, ${counts.download} downloaded, ${counts.merged} merged, ${counts.conflict} conflicts, ${counts.same} unchanged${skip}`
+        : `up to date (${counts.same} unchanged${skip})`,
     );
   }
   return { lines, exitCode: 0 };
