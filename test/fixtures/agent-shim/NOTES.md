@@ -259,3 +259,16 @@ Getting to the other branch: nothing in `--help` does it (`--fork-session` keeps
 - Interactive resume and `/resume` / `/rewind` in the TUI.
 - Transcripts with tool calls, sidechains or compaction entries, where uuids from the two copies can interleave.
 - More than two copies; real accounts; `leafUuid` pointing at an unknown uuid.
+
+## Spike 11: dueño de la sesión
+
+Fecha 2026-11-24. `personal` y `alpha` estaban agotadas (5h y semanal), así que solo `bravo` respondió. Una cuenta agotada igual escribe el turno y el `session-owner`, y eso bastó.
+
+Corrida 1: `agent-shim run @alpha -p "di HOLA"` en una carpeta temporal (respuesta: aviso de límite). Corrida 2: `agent-shim run @bravo -p --resume <id> "di CHAU"` (respuesta real: "CHAU"). También se probó al revés: sesión creada con `@bravo`, retomada con `@alpha` (agotada).
+
+- **El archivo es el mismo.** `--resume` agrega al mismo `<id>.jsonl`; no creó archivo nuevo ni id nuevo. Todas las líneas llevan el `sessionId` original.
+- **Conteos** (sesión alpha, retomada con bravo): 34 líneas tras el primer turno, 65 tras el segundo. `session-owner`: 2 en el turno 1 y 2 en el turno 2, 4 en total. Orden: turno 1 `session-owner`, `user`, `session-owner`, `assistant`; turno 2 `user`, `session-owner`, `assistant`, `session-owner`. Cada turno escribe 2: uno antes del `assistant` y otro al final; el primer turno agrega el del inicio del archivo.
+- **Las 4 líneas tienen el mismo `accountUuid` y `organizationUuid`: los de la cuenta que CREÓ la sesión (alpha).** La cuenta que retomó (bravo) no aparece en ninguna línea; el uuid de bravo no está en el archivo. Al revés (bravo crea, alpha retoma) pasa igual: las 4 líneas quedan con bravo.
+- **Regla.** `session-owner` es el dueño original, no el de la cuenta del último turno. "La cuenta de una línea es la del último `session-owner` antes de ella" NO sirve para saber quién retomó. Del transcript sale solo la cuenta que creó la sesión. Buscado sin éxito: ningún otro campo de `user`/`assistant`/`cost-state`/`api-request` lleva la cuenta.
+- **Para la UI (T8.2).** `accounts` tendrá un solo elemento; `lastAccount` es la creadora. La cuenta del último turno hay que sacarla de otra fuente (por ejemplo, el perfil con el que baton lanzó el resume, registrado aparte).
+- Fixture: `test/fixtures/transcripts/owner-switch.jsonl` (solo líneas `session-owner`/`user`/`assistant`, cuentas `acct-A`/`org-A`, cwd `/T/spike11`). Solo existe `acct-A`: no hay línea de la segunda cuenta porque no se escribe.
