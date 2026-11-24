@@ -184,15 +184,23 @@ export function tilde(p: string, home: string): string {
   return p === home ? "~" : p.startsWith(`${home}${path.sep}`) ? `~${p.slice(home.length)}` : p;
 }
 
+const FOLDER_MAX = 50;
+
 // MM-DD HH:mm  account  LIMIT  folder  title  id8
-export function sessionLine(l: Listed, home: string): string {
-  const d = new Date(l.lastTimestamp ?? "");
-  const when = Number.isNaN(d.getTime())
-    ? "--:--"
-    : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  const folder = l.lastCwd === undefined ? "?" : `${tilde(l.lastCwd, home)}${l.cwdExists ? "" : " (moved)"}`;
-  const title = oneLine(l.title ?? l.firstUserText ?? "", 80);
-  return [when, l.account, l.stopped ? "LIMIT" : "", folder, title, l.sessionId.slice(0, 8)].join("  ");
+export function sessionLines(list: Listed[], home: string): string[] {
+  const rows = list.map((l) => {
+    const d = new Date(l.lastTimestamp ?? "");
+    const when = Number.isNaN(d.getTime())
+      ? "--:--"
+      : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    let folder = l.lastCwd === undefined ? "?" : `${tilde(l.lastCwd, home)}${l.cwdExists ? "" : " (moved)"}`;
+    if (folder.length > FOLDER_MAX) folder = `…${folder.slice(-(FOLDER_MAX - 1))}`;
+    return { cols: [when, l.account, l.stopped ? "LIMIT" : "", folder], tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
+  });
+  const widths = [0, 1, 2, 3].map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
+  return rows.map((r) =>
+    [...r.cols.map((c, i) => c.padEnd(widths[i]!)).filter((_, i) => widths[i]! > 0), ...r.tail].join("  "),
+  );
 }
 
 // Projects folders of every agent-shim identity and every profile account.
@@ -250,7 +258,7 @@ async function listCommand(
     );
   }
   if (req.json) return { lines: [JSON.stringify(out, null, 2)], exitCode: 0 };
-  return { lines: out.map((l) => sessionLine(l, req.home)), exitCode: 0 };
+  return { lines: sessionLines(out, req.home), exitCode: 0 };
 }
 
 function branchedCount(roots: LocalRoot[]): number {

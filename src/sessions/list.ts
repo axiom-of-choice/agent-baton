@@ -124,6 +124,7 @@ export function listSessions(o: {
     const c = group[0]!;
     let text: string;
     try {
+      // mtime is never older than the last line, so it is only a cheap pre-skip; import and sync refresh it.
       const mtimeMs = fs.statSync(c.file).mtimeMs;
       if (o.sinceMs !== undefined && mtimeMs < o.sinceMs) continue;
       text = fs.readFileSync(c.file, "utf8");
@@ -131,6 +132,9 @@ export function listSessions(o: {
       continue;
     }
     const s = summarize(c.file, text);
+    // Nothing to resume from: no timestamp and no folder.
+    if (s.lastTimestamp === undefined && s.lastCwd === undefined) continue;
+    if (o.sinceMs !== undefined && !((Date.parse(s.lastTimestamp ?? "") || 0) >= o.sinceMs)) continue;
     if (s.lastCwd !== undefined) {
       const slug = projectDirName(s.lastCwd);
       const home = group.find((g) => path.basename(path.dirname(g.file)) === slug);

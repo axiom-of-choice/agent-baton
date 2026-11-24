@@ -90,6 +90,22 @@ describe("listSessions", () => {
     expect(out.map((s) => s.sessionId)).toEqual(["new"]);
   });
 
+  it("filters on the last message, not on a refreshed mtime", () => {
+    const root = path.join(tmp, "projects");
+    session(root, "-a", "old", { ts: "2026-10-01T10:00:00Z" });
+    session(root, "-a", "new", { ts: "2026-11-22T10:00:00Z" });
+    const out = listSessions({ ...base, roots: [root], sinceMs: Date.parse("2026-11-15") });
+    expect(out.map((s) => s.sessionId)).toEqual(["new"]);
+  });
+
+  it("drops a session with no timestamp and no folder", () => {
+    const root = path.join(tmp, "projects");
+    mkdirSync(path.join(root, "-a"), { recursive: true });
+    writeFileSync(path.join(root, "-a", "empty.jsonl"), line({ type: "ai-title", aiTitle: "Empty" }));
+    session(root, "-a", "ok", { ts: "2026-11-22T10:00:00Z" });
+    expect(listSessions({ ...base, roots: [root] }).map((s) => s.sessionId)).toEqual(["ok"]);
+  });
+
   it("flags a missing folder", () => {
     const root = path.join(tmp, "projects");
     session(root, "-a", "s1", { ts: "2026-11-20T10:00:00Z", cwd: path.join(tmp, "gone") });

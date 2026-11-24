@@ -7,7 +7,7 @@ import type { Runner } from "../shim/runner.js";
 import { realIsTTY } from "../terminal.js";
 import { loadClients } from "./clients.js";
 import { type LaunchRequest, run, type SpawnFn } from "./run.js";
-import { collectListed, sessionLine } from "./sessions.js";
+import { collectListed, sessionLines } from "./sessions.js";
 import { resolveConfigPath } from "./sync.js";
 
 export type Prompts = {
@@ -95,7 +95,8 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     // Stable sort: sessions from the current folder first, each group keeps its newest-first order.
     const here = fs.realpathSync(req.cwd);
     const ordered = [...all.filter((l) => inFolder(l, here)), ...all.filter((l) => !inFolder(l, here))];
-    const chosen = await prompts.pickSession(ordered.map((l) => ({ label: sessionLine(l, req.home), value: l })));
+    const labels = sessionLines(ordered, req.home);
+    const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l })));
 
     let account = req.account;
     if (account === undefined) {

@@ -488,8 +488,8 @@ describe("list", () => {
     const out = await req({ makeRunner });
     expect(out.exitCode).toBe(0);
     expect(out.lines).toHaveLength(2);
-    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {4}~\/proj {2}first {2}aaaaaaaa$/);
-    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {2}LIMIT {2}~\/gone \(moved\) {2}A title {2}bbbbbbbb$/);
+    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {9}~\/proj {10}first {2}aaaaaaaa$/);
+    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {5}LIMIT {2}~\/gone \(moved\) {2}A title {2}bbbbbbbb$/);
   });
 
   it("hides subagent worktree sessions unless --all", async () => {
@@ -531,6 +531,43 @@ describe("list", () => {
   it("--days drops old sessions", async () => {
     const { makeRunner } = setup();
     expect((await req({ makeRunner, days: 1, now: () => new Date("2027-01-01T00:00:00Z") })).lines).toHaveLength(0);
+  });
+
+  it("--days filters on the last message, not the file mtime", async () => {
+    const { makeRunner } = setup();
+    sess(path.join(home, "id", "bravo"), "eeeeeeee-5555", [
+      { type: "user", timestamp: "2026-10-01T09:00:00.000Z", cwd: home, message: { content: "old" } },
+    ]);
+    const out = await req({ makeRunner, days: 2 });
+    expect(out.lines).toHaveLength(2);
+    expect(out.lines.join("\n")).not.toContain("eeeeeeee");
+  });
+
+  it("drops sessions with no timestamp and no folder", async () => {
+    const { makeRunner } = setup();
+    sess(path.join(home, "id", "bravo"), "ffffffff-6666", [{ type: "ai-title", aiTitle: "Empty" }]);
+    const out = await req({ makeRunner, all: true });
+    expect(out.lines).toHaveLength(2);
+    expect(out.lines.join("\n")).not.toContain("ffffffff");
+  });
+
+  it("aligns columns to the widest value and omits LIMIT when nobody has it", async () => {
+    const { makeRunner } = setup();
+    const out = await req({ makeRunner, here: true, cwd: path.join(home, "proj") });
+    expect(out.lines).toHaveLength(1);
+    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}~\/proj {2}first {2}aaaaaaaa$/);
+  });
+
+  it("truncates a long folder to 50 chars with a leading ellipsis", async () => {
+    const { makeRunner } = setup();
+    const long = path.join(home, "x".repeat(60));
+    mkdirSync(long, { recursive: true });
+    sess(path.join(home, "id", "bravo"), "99999999-7777", [
+      { type: "user", timestamp: "2026-11-23T07:00:00.000Z", cwd: long, message: { content: "long" } },
+    ]);
+    const l = (await req({ makeRunner })).lines.find((x) => x.includes("99999999"))!;
+    const folder = /…\S+/.exec(l)![0];
+    expect(folder).toHaveLength(50);
   });
 
   it("--json prints the records", async () => {
