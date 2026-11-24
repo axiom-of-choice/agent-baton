@@ -62,6 +62,7 @@ function prompts(over: Partial<Prompts> = {}) {
     pickSession: vi.fn(async (items: { label: string; value: Listed }[]) => items[0]!.value),
     pickAccount: vi.fn(async (items: { value: string }[]) => items[0]!.value),
     askFolder: vi.fn(async () => proj),
+    confirmResume: vi.fn(async () => true),
     ...over,
   };
 }
@@ -176,6 +177,60 @@ describe("resume", () => {
     const p = prompts({ askFolder: vi.fn(async () => path.join(home, "nope")) });
     expect(await resume(req({ spawn: spawn as never, prompts: p }), quiet)).toBe(1);
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  describe("session open in another window", () => {
+    const open = (id: string, pid = 4242) => {
+      const dir = path.join(home, "ids", "bravo", "sessions");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId: id, cwd: proj }));
+    };
+    const errors = () => {
+      const lines: string[] = [];
+      return { lines, stream: { write: (s: string) => lines.push(s) } as unknown as NodeJS.WriteStream };
+    };
+
+    it("warns, asks, and launches nothing when the answer is no", async () => {
+      session(ID, proj);
+      open(ID);
+      const spawn = fakeSpawn();
+      const p = prompts({ confirmResume: vi.fn(async () => false) });
+      const e = errors();
+      expect(await resume(req({ spawn: spawn as never, prompts: p, isAlive: () => true }), e.stream)).toBe(0);
+      expect(p.confirmResume).toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(e.lines.join("")).toMatch(/warning: session 11111111 is open in another Claude window \(pid 4242, ~\/alpha\/webapp\)/);
+    });
+
+    it("launches when the answer is yes", async () => {
+      session(ID, proj);
+      open(ID);
+      const spawn = fakeSpawn();
+      await resume(req({ spawn: spawn as never, isAlive: () => true }), quiet);
+      expect(spawn).toHaveBeenCalled();
+    });
+
+    it("--yes skips the question but still warns", async () => {
+      session(ID, proj);
+      open(ID);
+      const spawn = fakeSpawn();
+      const p = prompts();
+      const e = errors();
+      await resume(req({ spawn: spawn as never, prompts: p, yes: true, isAlive: () => true }), e.stream);
+      expect(p.confirmResume).not.toHaveBeenCalled();
+      expect(spawn).toHaveBeenCalled();
+      expect(e.lines.join("")).toContain("warning:");
+    });
+
+    it("a dead pid neither warns nor asks", async () => {
+      session(ID, proj);
+      open(ID);
+      const p = prompts();
+      const e = errors();
+      await resume(req({ prompts: p, isAlive: () => false }), e.stream);
+      expect(p.confirmResume).not.toHaveBeenCalled();
+      expect(e.lines.join("")).not.toContain("warning:");
+    });
   });
 
   it("needs a terminal", async () => {

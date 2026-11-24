@@ -570,6 +570,18 @@ describe("list", () => {
     expect(folder).toHaveLength(50);
   });
 
+  it("shows OPEN for a session with a live process, and openPid in --json", async () => {
+    const { makeRunner } = setup();
+    put(path.join(home, "id", "bravo", "sessions", "77.json"), JSON.stringify({ pid: 77, sessionId: "bbbbbbbb-2222", cwd: "/x" }));
+    put(path.join(home, "id", "bravo", "sessions", "78.json"), JSON.stringify({ pid: 78, sessionId: "aaaaaaaa-1111" }));
+    const out = await req({ makeRunner, isAlive: (pid) => pid === 77 });
+    expect(out.lines[0]).toMatch(/bravo {5}LIMIT {2}OPEN {2}~\/gone \(moved\)/);
+    expect(out.lines[1]).not.toContain("OPEN");
+    const json = JSON.parse((await req({ makeRunner, json: true, isAlive: (pid) => pid === 77 })).lines[0]!);
+    expect(json[0].openPid).toBe(77);
+    expect(json[1].openPid).toBeUndefined();
+  });
+
   it("--json prints the records", async () => {
     const { makeRunner } = setup();
     const out = await req({ makeRunner, json: true });

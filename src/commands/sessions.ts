@@ -10,6 +10,7 @@ import { canonicalPath, resolvePath } from "../paths.js";
 import { identityDirectories } from "../handoff/hooks.js";
 import type { Runner } from "../shim/runner.js";
 import { accountNames, inWorktree, type Listed, listSessions, readLaunches } from "../sessions/list.js";
+import { liveSessions, pidAlive } from "../sessions/live.js";
 import { loadClients } from "./clients.js";
 import { resolveConfigPath } from "./sync.js";
 
@@ -42,6 +43,7 @@ export type SessionsRequest = {
   here?: boolean;
   json?: boolean;
   all?: boolean;
+  isAlive?: (pid: number) => boolean;
 };
 
 export type SessionsResult = { lines: string[]; exitCode: number };
@@ -186,7 +188,7 @@ export function tilde(p: string, home: string): string {
 
 const FOLDER_MAX = 50;
 
-// MM-DD HH:mm  account  LIMIT  folder  title  id8
+// MM-DD HH:mm  account  LIMIT  OPEN  folder  title  id8
 export function sessionLines(list: Listed[], home: string): string[] {
   const rows = list.map((l) => {
     const d = new Date(l.lastTimestamp ?? "");
@@ -195,9 +197,9 @@ export function sessionLines(list: Listed[], home: string): string[] {
       : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     let folder = l.lastCwd === undefined ? "?" : `${tilde(l.lastCwd, home)}${l.cwdExists ? "" : " (moved)"}`;
     if (folder.length > FOLDER_MAX) folder = `…${folder.slice(-(FOLDER_MAX - 1))}`;
-    return { cols: [when, l.account, l.stopped ? "LIMIT" : "", folder], tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
+    return { cols: [when, l.account, l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : "OPEN", folder], tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
   });
-  const widths = [0, 1, 2, 3].map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
+  const widths = [0, 1, 2, 3, 4].map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
   return rows.map((r) =>
     [...r.cols.map((c, i) => c.padEnd(widths[i]!)).filter((_, i) => widths[i]! > 0), ...r.tail].join("  "),
   );
@@ -216,7 +218,7 @@ export async function sessionRoots(
 }
 
 export async function collectListed(
-  req: Pick<SessionsRequest, "home" | "makeRunner" | "now" | "days">,
+  req: Pick<SessionsRequest, "home" | "makeRunner" | "now" | "days" | "isAlive">,
   config: { agentShimBin: string },
   clients: { accounts: { kind: string; configDir?: string }[] }[],
   stateDir: string,
@@ -225,12 +227,17 @@ export async function collectListed(
   const nowMs = (req.now ?? (() => new Date()))().getTime();
   // Identity projects folders are all symlinks to ~/.claude/projects, so they say nothing about the account.
   const identityRoots = new Set([...identities.values()].map((d) => path.join(d, "projects")));
-  return listSessions({
+  const live = liveSessions([path.join(req.home, ".claude"), ...roots.map((r) => path.dirname(r))], req.isAlive ?? pidAlive);
+  const listed = listSessions({
     roots,
     names: accountNames(identities),
     profileOf: (root) => (identityRoots.has(root) ? undefined : tilde(path.dirname(root), req.home)),
     sinceMs: nowMs - (req.days ?? 14) * 86_400_000,
     launches: readLaunches(path.join(stateDir, "launches.jsonl")),
+  });
+  return listed.map((l) => {
+    const o = live.get(l.sessionId);
+    return o === undefined ? l : { ...l, openPid: o.pid, ...(o.cwd === undefined ? {} : { openCwd: o.cwd }) };
   });
 }
 

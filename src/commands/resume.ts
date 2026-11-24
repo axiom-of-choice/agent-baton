@@ -7,13 +7,14 @@ import type { Runner } from "../shim/runner.js";
 import { realIsTTY } from "../terminal.js";
 import { loadClients } from "./clients.js";
 import { type LaunchRequest, run, type SpawnFn } from "./run.js";
-import { collectListed, sessionLines } from "./sessions.js";
+import { collectListed, sessionLines, tilde } from "./sessions.js";
 import { resolveConfigPath } from "./sync.js";
 
 export type Prompts = {
   pickSession: (items: { label: string; value: Listed }[]) => Promise<Listed>;
   pickAccount: (items: { label: string; value: string }[]) => Promise<string>;
   askFolder: (defaultDir: string) => Promise<string>;
+  confirmResume: () => Promise<boolean>;
 };
 
 export type ResumeRequest = {
@@ -24,6 +25,8 @@ export type ResumeRequest = {
   text?: string;
   account?: string;
   days?: number;
+  yes?: boolean;
+  isAlive?: (pid: number) => boolean;
   makeRunner: (bin: string) => Runner;
   spawn: SpawnFn;
   now?: () => Date;
@@ -98,6 +101,14 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     const labels = sessionLines(ordered, req.home);
     const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l })));
 
+    if (chosen.openPid !== undefined) {
+      const where = chosen.openCwd === undefined ? "" : `, ${tilde(chosen.openCwd, req.home)}`;
+      stderr.write(
+        `warning: session ${chosen.sessionId.slice(0, 8)} is open in another Claude window (pid ${chosen.openPid}${where}). Close it first: two windows on one session make Claude save a separate copy.\n`,
+      );
+      if (!req.yes && !(await prompts.confirmResume())) return 0;
+    }
+
     let account = req.account;
     if (account === undefined) {
       const names = [...(await identityDirectories(req, loaded.config.agentShimBin)).keys()];
@@ -131,7 +142,7 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
 }
 
 async function realPrompts(): Promise<Prompts> {
-  const { search, select, input } = await import("@inquirer/prompts");
+  const { search, select, input, confirm } = await import("@inquirer/prompts");
   return {
     pickSession: (items) =>
       search({
@@ -144,5 +155,6 @@ async function realPrompts(): Promise<Prompts> {
       }),
     pickAccount: (items) => select({ message: "Account", choices: items.map((i) => ({ name: i.label, value: i.value })) }),
     askFolder: (def) => input({ message: "Folder was moved or deleted. New folder:", default: def }),
+    confirmResume: () => confirm({ message: "Resume anyway?", default: false }),
   };
 }

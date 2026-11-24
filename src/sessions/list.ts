@@ -46,7 +46,7 @@ export function recordLaunch(file: string, l: { sessionId: string; account: stri
   fs.appendFileSync(file, `${JSON.stringify(l)}\n`);
 }
 
-export type Listed = SessionSummary & { account: string; cwdExists: boolean };
+export type Listed = SessionSummary & { account: string; cwdExists: boolean; openPid?: number; openCwd?: string };
 
 const isDir = (p: string): boolean => {
   try {

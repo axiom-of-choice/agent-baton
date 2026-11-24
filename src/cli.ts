@@ -262,8 +262,9 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
     .argument("[text]", "only sessions whose title, first message or folder contains this")
     .option("--account <name>", "agent-shim identity to continue with (default: ask)")
     .option("--days <n>", "only sessions touched in the last n days", parseDays, 14)
+    .option("--yes", "do not ask when the session is open in another window")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
-    .action(async (text: string | undefined, opts: { account?: string; days: number; config?: string }) => {
+    .action(async (text: string | undefined, opts: { account?: string; days: number; yes?: boolean; config?: string }) => {
       process.exitCode = await resume({
         cwd: deps.cwd,
         home: deps.home,
@@ -272,6 +273,7 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
         text,
         account: opts.account,
         days: opts.days,
+        yes: opts.yes,
         makeRunner: deps.makeRunner,
         spawn: deps.spawn,
         now: deps.now,
