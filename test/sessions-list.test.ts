@@ -1,0 +1,108 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { accountNames, listSessions, readLaunches, recordLaunch } from "../src/sessions/list.js";
+
+let tmp: string;
+beforeEach(() => {
+  tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "baton-list-")));
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+const line = (o: object) => JSON.stringify(o);
+function session(root: string, slug: string, id: string, o: { owner?: string; ts: string; cwd?: string }): string {
+  const dir = path.join(root, slug);
+  mkdirSync(dir, { recursive: true });
+  const rows = [];
+  if (o.owner) rows.push(line({ type: "session-owner", accountUuid: o.owner, sessionId: id }));
+  rows.push(line({ type: "user", timestamp: o.ts, cwd: o.cwd ?? tmp, message: { content: `hello ${id}` } }));
+  const file = path.join(dir, `${id}.jsonl`);
+  writeFileSync(file, rows.join("\n"));
+  return file;
+}
+const base = { names: new Map([["uuid-bravo", "bravo"]]), profileOf: () => undefined };
+
+describe("accountNames", () => {
+  it("maps accountUuid to identity name and ignores unreadable dirs", () => {
+    mkdirSync(path.join(tmp, "bravo"));
+    writeFileSync(path.join(tmp, "bravo", ".claude.json"), line({ oauthAccount: { accountUuid: "u1" } }));
+    mkdirSync(path.join(tmp, "bad"));
+    writeFileSync(path.join(tmp, "bad", ".claude.json"), "{nope");
+    const names = accountNames(new Map([["bravo", path.join(tmp, "bravo")], ["bad", path.join(tmp, "bad")], ["none", path.join(tmp, "none")]]));
+    expect([...names]).toEqual([["u1", "bravo"]]);
+  });
+});
+
+describe("listSessions", () => {
+  it("lists a root reached through two paths once, newest first", () => {
+    const root = path.join(tmp, "claude", "projects");
+    session(root, "-a", "s1", { owner: "uuid-bravo", ts: "2026-11-20T10:00:00Z" });
+    session(root, "-b", "s2", { owner: "uuid-bravo", ts: "2026-11-22T10:00:00Z" });
+    symlinkSync(path.join(tmp, "claude"), path.join(tmp, "alias"));
+    const out = listSessions({ ...base, roots: [root, path.join(tmp, "alias", "projects")] });
+    expect(out.map((s) => s.sessionId)).toEqual(["s2", "s1"]);
+  });
+
+  it("counts a symlinked transcript once, and keeps the real file", () => {
+    const root = path.join(tmp, "projects");
+    const real = session(root, "-old", "s1", { owner: "uuid-bravo", ts: "2026-11-20T10:00:00Z" });
+    mkdirSync(path.join(root, "-new"));
+    symlinkSync(real, path.join(root, "-new", "s1.jsonl"));
+    const out = listSessions({ ...base, roots: [root] });
+    expect(out).toHaveLength(1);
+    expect(out[0]?.file).toBe(real);
+  });
+
+  it("falls back to the first 8 chars of an unknown account uuid", () => {
+    const root = path.join(tmp, "projects");
+    session(root, "-a", "s1", { owner: "abcdef1234567890", ts: "2026-11-20T10:00:00Z" });
+    expect(listSessions({ ...base, roots: [root] })[0]?.account).toBe("abcdef12");
+  });
+
+  it("uses the profile name when there is no session-owner, and ? without one", () => {
+    const root = path.join(tmp, "gcp", "projects");
+    session(root, "-a", "s1", { ts: "2026-11-20T10:00:00Z" });
+    expect(listSessions({ ...base, roots: [root], profileOf: () => "~/.claude-gcp" })[0]?.account).toBe("~/.claude-gcp");
+    expect(listSessions({ ...base, roots: [root] })[0]?.account).toBe("?");
+  });
+
+  it("skips files older than sinceMs and roots that do not exist", () => {
+    const root = path.join(tmp, "projects");
+    const old = session(root, "-a", "old", { owner: "uuid-bravo", ts: "2026-11-01T10:00:00Z" });
+    utimesSync(old, Date.parse("2026-11-01") / 1000, Date.parse("2026-11-01") / 1000);
+    session(root, "-a", "new", { owner: "uuid-bravo", ts: "2026-11-22T10:00:00Z" });
+    const out = listSessions({ ...base, roots: [root, path.join(tmp, "missing")], sinceMs: Date.parse("2026-11-15") });
+    expect(out.map((s) => s.sessionId)).toEqual(["new"]);
+  });
+
+  it("flags a missing folder", () => {
+    const root = path.join(tmp, "projects");
+    session(root, "-a", "s1", { ts: "2026-11-20T10:00:00Z", cwd: path.join(tmp, "gone") });
+    expect(listSessions({ ...base, roots: [root] })[0]?.cwdExists).toBe(false);
+  });
+
+  it("lets a recorded launch win over the owner", () => {
+    const root = path.join(tmp, "projects");
+    session(root, "-a", "s1", { owner: "uuid-bravo", ts: "2026-11-20T10:00:00Z" });
+    const launches = new Map([["s1", { account: "personal", at: "2026-11-21T00:00:00Z" }]]);
+    expect(listSessions({ ...base, roots: [root], launches })[0]?.account).toBe("personal");
+  });
+});
+
+describe("launch log", () => {
+  it("appends, last line per session wins, broken lines are ignored", () => {
+    const file = path.join(tmp, "state", "launches.jsonl");
+    recordLaunch(file, { sessionId: "s1", account: "a", at: "t1" });
+    writeFileSync(file, "garbage\n", { flag: "a" });
+    recordLaunch(file, { sessionId: "s1", account: "b", at: "t2" });
+    recordLaunch(file, { sessionId: "s2", account: "c", at: "t3" });
+    const m = readLaunches(file);
+    expect(m.get("s1")).toEqual({ account: "b", at: "t2" });
+    expect(m.get("s2")).toEqual({ account: "c", at: "t3" });
+  });
+
+  it("returns an empty map when the file is missing", () => {
+    expect(readLaunches(path.join(tmp, "nope")).size).toBe(0);
+  });
+});
