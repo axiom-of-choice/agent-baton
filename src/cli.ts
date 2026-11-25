@@ -11,6 +11,7 @@ import { importSessions } from "./commands/import-sessions.js";
 import { runSessions, type StoreOptions } from "./commands/sessions.js";
 import type { Store } from "./sessions/store.js";
 import { resume } from "./commands/resume.js";
+import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
 import { renderStopped } from "./handoff/render.js";
@@ -321,6 +322,16 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   addImportSessionsCommand(program, deps);
   addSessionsCommand(program, deps);
   addResumeCommand(program, deps);
+  program
+    .command("instructions")
+    .description("step-by-step guides: recovering a session, setting up another Mac")
+    .argument("[topic]", "guide to print (default: list them)")
+    .action((topic: string | undefined) => {
+      const out = instructions(topic);
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  program.addHelpText("after", "\nStep-by-step guides: baton instructions");
   return program;
 }
 

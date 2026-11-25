@@ -87,6 +87,8 @@ compact: 80                  # optional, 1 to 99
 
 ## Commands
 
+`baton instructions` lists step-by-step guides: `baton instructions resume` to recover a session, `baton instructions new-mac` to set up another Mac.
+
 Setup
 
 - `baton sync` writes the files and configures agent-shim.
