@@ -4,7 +4,7 @@ Per-client profiles for Claude Code and opencode, on top of agent-shim.
 
 Each client folder gets its own profile: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the client that owns the current directory.
 
-- Account failover: a client lists several accounts, and baton moves to the next one when an account is out of usage.
+- Account failover: subscriptions form an agent-shim pool, and agent-shim switches between them when one hits its limit. When every subscription is out, `baton run` asks which account to use. It lists the `profile` accounts with today's and this month's spend against their budget. `--account` skips the question.
 - Budget: accounts billed by API (`profile`) can have a daily and monthly USD limit.
 - A SessionStart plugin for Claude Code points at sessions in the folder that stopped on a rate limit.
 - Session sync between Macs, encrypted, through an S3-compatible bucket (Cloudflare R2) or Syncthing.
@@ -64,15 +64,17 @@ skills: all                  # or a list of skill names
 mcp:
   file: mcp/alpha.json
   approve: all               # or a list of server names
-accounts:                    # tried in order
+accounts:                    # subscriptions form an agent-shim pool; profiles are offered when it is exhausted
   - subscription: alpha-main
   - subscription: alpha-second
-  - profile: alpha-api       # API billing
+  - profile: ~/.claude-api   # separate Claude config dir, e.g. API or Vertex billing
     budget:
       dailyUsd: 20
       monthlyUsd: 300
 agents: [claude, opencode]   # default: [claude]
 ```
+
+A `profile` account is a path to a Claude config directory. baton runs the agent with it as `CLAUDE_CONFIG_DIR`.
 
 ```yaml
 client: bravo
