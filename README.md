@@ -1,9 +1,136 @@
 # baton
 
-Per-client profiles and account failover for Claude Code and opencode, on top of agent-shim.
+Per-client profiles for Claude Code and opencode, on top of agent-shim.
 
-Status: pre-alpha
+Each client folder gets its own profile: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the client that owns the current directory.
 
-Requires: Node 22+, agent-shim 14.12.0
+- Account failover: a client lists several accounts, and baton moves to the next one when an account is out of usage.
+- Budget: accounts billed by API (`profile`) can have a daily and monthly USD limit.
+- A SessionStart plugin for Claude Code points at sessions in the folder that stopped on a rate limit.
+- Session sync between Macs, encrypted, through an S3-compatible bucket (Cloudflare R2) or Syncthing.
+- Browse sessions of every profile and resume any of them with any account.
 
-Development: `npm install`, `npm run build`, `npm test`
+## Requirements
+
+- Node 22+
+- agent-shim 14.12.0
+- macOS. This is the only system it was tested on.
+
+## Install
+
+```sh
+npm i -g @axiom-of-choice/baton
+claude plugin marketplace add axiom-of-choice/baton
+claude plugin install baton@baton
+```
+
+## Configure
+
+The config file is `~/.config/baton/config.yaml` (or the path in `$BATON_CONFIG`, or `--config <path>`). `source` is the folder that relative paths resolve against. `clientsDir` holds one manifest per client, as YAML files.
+
+```yaml
+source: ~/baton-source
+clientsDir: clients
+skillsDir: skills            # default
+stateDir: ~/.local/state/baton   # default
+agentShimBin: agent-shim     # default
+
+# Optional. Only needed to sync sessions between Macs.
+sessions:
+  mode: bucket               # bucket or syncthing
+  bucket:
+    endpoint: https://<account-id>.r2.cloudflarestorage.com
+    name: baton-sessions
+    region: auto             # default
+    credentialsFile: ~/.config/baton/r2-credentials   # default
+    keyFile: ~/.config/baton/sessions.key             # default
+  syncthing:
+    folder: ~/agent-sync     # default
+```
+
+Client manifests, `clients/alpha.yaml` and `clients/bravo.yaml`:
+
+```yaml
+client: alpha
+dirs:
+  - ~/work/alpha
+devices:                     # optional, different folders on another Mac
+  macbook-air:
+    dirs:
+      - ~/code/alpha
+instructions:
+  - instructions/alpha.md
+skills: all                  # or a list of skill names
+mcp:
+  file: mcp/alpha.json
+  approve: all               # or a list of server names
+accounts:                    # tried in order
+  - subscription: alpha-main
+  - subscription: alpha-second
+  - profile: alpha-api       # API billing
+    budget:
+      dailyUsd: 20
+      monthlyUsd: 300
+agents: [claude, opencode]   # default: [claude]
+```
+
+```yaml
+client: bravo
+dirs:
+  - ~/work/bravo
+accounts:
+  - subscription: bravo-main
+compact: 80                  # optional, 1 to 99
+```
+
+## Commands
+
+Setup
+
+- `baton sync` writes the files and configures agent-shim.
+- `baton check` reports what `sync` would change, without changing anything.
+- `baton device` prints the device name used to pick per-device folders.
+- `baton import-sessions --from <configDir> [--client <name>] [--dry-run]` copies a client's transcripts from an old Claude profile into the folder its baton account uses.
+
+Launching
+
+- `baton run [--agent claude|opencode] [--account <n>] [--ignore-budget]` launches the agent for the client that owns this directory. `--account` takes an account number or an agent-shim identity name. `--ignore-budget` lets `--account` use a profile that is over its budget.
+- `baton which` takes the same flags and shows the agent, account and command that `run` would use.
+
+Sessions
+
+- `baton sessions list [--days <n>] [--stopped] [--here] [--all] [--json]` lists sessions of every profile with their account, newest first.
+- `baton resume [text] [--account <name>] [--days <n>] [--yes]` picks a session and an account and continues it from the right folder.
+- `baton sessions init` creates the age key for the bucket. It never overwrites an existing key.
+- `baton sessions sync [--dry-run] [--quiet] [--timestamp]` uploads and downloads transcripts.
+- `baton sessions status` shows mode, roots and counts.
+- `baton sessions switch <session-id> [--to <n>] [--root <profile>]` lists a session's branches, or picks the one Claude continues.
+- `baton sessions forget <session-id> [--yes] [--dry-run]` stops syncing a session.
+- `baton sessions syncthing-setup [--dry-run] [--switch]` moves each profile's projects folder into the Syncthing folder and leaves a symlink.
+
+Handoff
+
+- `baton handoff show [--cwd <dir>]` prints the sessions in a folder that stopped on a usage limit. `baton handoff read` is the SessionStart hook the plugin calls.
+
+## Session sync
+
+- Content is encrypted with age. Object names are HMACs, so the bucket shows no session ids or paths.
+- Every write is conditional, so two Macs cannot overwrite each other.
+- It never deletes. `sessions forget` marks the session forgotten in the bucket and moves local files to `<stateDir>/forgotten`.
+- If two Macs extend the same transcript, the branches are merged. `sessions switch` shows them and picks the one Claude continues.
+
+## Secrets
+
+Bucket credentials and the age key live in `~/.config/baton` with mode 600. They are never in the config file.
+
+## Development
+
+```sh
+npm install
+npm run build
+npm test
+```
+
+## License
+
+MIT

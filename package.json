@@ -1,6 +1,6 @@
 {
   "name": "@axiom-of-choice/baton",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Per-client profiles and account failover for Claude Code and opencode, on top of agent-shim.",
   "license": "MIT",
   "type": "module",
