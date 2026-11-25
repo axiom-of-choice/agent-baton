@@ -18,11 +18,27 @@ Each client folder gets its own profile: account, MCP servers, skills and instru
 
 ## Install
 
+From npm:
+
 ```sh
 npm i -g @axiom-of-choice/baton
+```
+
+Or from the repo:
+
+```sh
+git clone https://github.com/axiom-of-choice/baton.git
+cd baton && npm install && npm run build && npm link
+```
+
+Then the Claude Code plugin, either way:
+
+```sh
 claude plugin marketplace add axiom-of-choice/baton
 claude plugin install baton@baton
 ```
+
+A coding agent can do the setup for you: point it at `plugin/baton/skills/setup/SKILL.md`. Once the plugin is installed, Claude Code has it as the `baton:setup` skill.
 
 ## Configure
 
@@ -125,7 +141,12 @@ Handoff
 
 ## Secrets
 
-Bucket credentials and the age key live in `~/.config/baton` with mode 600. They are never in the config file.
+Bucket credentials and the age key live in `~/.config/baton` with mode 600. They are never in the config file. The credentials file has two lines:
+
+```
+R2_ACCESS_KEY_ID=...
+R2_SECRET_ACCESS_KEY=...
+```
 
 ## Development
 
