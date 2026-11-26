@@ -5,6 +5,7 @@ import { projectDirName } from "../handoff/transcripts.js";
 import { inWorktree, type Listed } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
 import { realIsTTY } from "../terminal.js";
+import { deviceName } from "../device.js";
 import { loadClients } from "./clients.js";
 import { type LaunchRequest, run, type SpawnFn } from "./run.js";
 import { collectListed, sessionLines, tilde } from "./sessions.js";
@@ -99,7 +100,7 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     // Stable sort: sessions from the current folder first, each group keeps its newest-first order.
     const here = fs.realpathSync(req.cwd);
     const ordered = [...all.filter((l) => inFolder(l, here)), ...all.filter((l) => !inFolder(l, here))];
-    const labels = sessionLines(ordered, req.home);
+    const labels = sessionLines(ordered, req.home, deviceName(req.env));
     const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l })));
 
     // Claude refuses to resume a background session, so it has to be stopped first, or opened as it is.

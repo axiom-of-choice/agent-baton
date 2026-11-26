@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runSessions, type SessionsRequest } from "../src/commands/sessions.js";
+import { decrypt, encrypt, objectName } from "../src/sessions/crypto.js";
 import { mergeTranscripts } from "../src/sessions/merge.js";
 import { fakeRunner } from "../src/shim/runner.js";
 import { memoryStore, type Store } from "../src/sessions/store.js";
@@ -555,8 +556,8 @@ describe("list", () => {
     const out = await req({ makeRunner });
     expect(out.exitCode).toBe(0);
     expect(out.lines).toHaveLength(2);
-    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {9}~\/proj {10}first {2}aaaaaaaa$/);
-    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {5}LIMIT {2}~\/gone \(moved\) {2}A title {2}bbbbbbbb$/);
+    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}\? {9}~\/proj {10}first {2}aaaaaaaa$/);
+    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {5}\? {2}LIMIT {2}~\/gone \(moved\) {2}A title {2}bbbbbbbb$/);
   });
 
   it("hides subagent worktree sessions unless --all", async () => {
@@ -622,7 +623,7 @@ describe("list", () => {
     const { makeRunner } = setup();
     const out = await req({ makeRunner, here: true, cwd: path.join(home, "proj") });
     expect(out.lines).toHaveLength(1);
-    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}~\/proj {2}first {2}aaaaaaaa$/);
+    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}\? {2}~\/proj {2}first {2}aaaaaaaa$/);
   });
 
   it("truncates a long folder to 50 chars with a leading ellipsis", async () => {
@@ -642,11 +643,63 @@ describe("list", () => {
     put(path.join(home, "id", "bravo", "sessions", "77.json"), JSON.stringify({ pid: 77, sessionId: "bbbbbbbb-2222", cwd: "/x" }));
     put(path.join(home, "id", "bravo", "sessions", "78.json"), JSON.stringify({ pid: 78, sessionId: "aaaaaaaa-1111" }));
     const out = await req({ makeRunner, isAlive: (pid) => pid === 77 });
-    expect(out.lines[0]).toMatch(/bravo {5}LIMIT {2}OPEN {2}~\/gone \(moved\)/);
+    expect(out.lines[0]).toMatch(/bravo {5}\? {2}LIMIT {2}OPEN {2}~\/gone \(moved\)/);
     expect(out.lines[1]).not.toContain("OPEN");
     const json = JSON.parse((await req({ makeRunner, json: true, isAlive: (pid) => pid === 77 })).lines[0]!);
     expect(json[0].openPid).toBe(77);
     expect(json[1].openPid).toBeUndefined();
+  });
+
+  describe("device column", () => {
+    // A session under ~/.claude/projects is the synced profile `.claude`; its rel is `.claude/-slug/<id>.jsonl`.
+    function synced(cache: Record<string, object> | undefined) {
+      const { makeRunner } = setup();
+      const real = path.join(home, ".claude", "projects");
+      const personal = path.join(home, "id", "personal2");
+      put(path.join(personal, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-p2" } }));
+      mkdirSync(personal, { recursive: true });
+      symlinkSync(real, path.join(personal, "projects"));
+      for (const id of ["11111111-a", "22222222-b", "33333333-c", "44444444-d"]) {
+        put(path.join(real, "-slug", `${id}.jsonl`), JSON.stringify({ type: "user", timestamp: "2026-11-23T11:00:00.000Z", cwd: home, message: { content: id } }));
+      }
+      if (cache) put(path.join(state, "session-devices.json"), JSON.stringify(cache));
+      const list = JSON.stringify([{ name: "p2", directory: personal }]);
+      return { makeRunner: () => fakeRunner({ "identity list --json": { code: 0, stdout: list, stderr: "" } }), makeRunner0: makeRunner };
+    }
+    const rel = (id: string) => `.claude/-slug/${id}.jsonl`;
+    const CACHE = {
+      [rel("11111111-a")]: { device: "mac-a", lastDevice: "mac-a" },
+      [rel("22222222-b")]: { device: "mac-b", lastDevice: "mac-b" },
+      [rel("33333333-c")]: { device: "mac-b", lastDevice: "mac-a" },
+      [rel("44444444-d")]: { lastDevice: "mac-b" },
+    };
+
+    it("shows local, another device, origin→last and ? right after the account", async () => {
+      const { makeRunner } = synced(CACHE);
+      const out = await req({ makeRunner });
+      const col = (id: string) => /^\S+ \S+ {2}\S+ +(\S+) /.exec(out.lines.find((l) => l.includes(id))!)![1];
+      expect(col("11111111")).toBe("local");
+      expect(col("22222222")).toBe("mac-b");
+      expect(col("33333333")).toBe("mac-b→local");
+      expect(col("44444444")).toBe("?→mac-b");
+    });
+
+    it("shows ? for every session when there is no cache", async () => {
+      const { makeRunner } = synced(undefined);
+      const out = await req({ makeRunner });
+      expect(out.lines.find((l) => l.includes("11111111"))).toMatch(/\d\d:\d\d {2}\? {2}\? {2}~ /);
+      const data = JSON.parse((await req({ makeRunner, json: true })).lines[0]!);
+      expect(data[0]).toMatchObject({ device: null, lastDevice: null, local: false });
+    });
+
+    it("--json has device, lastDevice and local", async () => {
+      const { makeRunner } = synced(CACHE);
+      const data = JSON.parse((await req({ makeRunner, json: true })).lines[0]!);
+      const by = (id: string) => data.find((d: any) => d.sessionId.startsWith(id));
+      expect(by("11111111")).toMatchObject({ device: "mac-a", lastDevice: "mac-a", local: true });
+      expect(by("33333333")).toMatchObject({ device: "mac-b", lastDevice: "mac-a", local: false });
+      expect(by("44444444")).toMatchObject({ device: null, lastDevice: "mac-b", local: false });
+    });
   });
 
   it("--json prints the records", async () => {
@@ -655,6 +708,51 @@ describe("list", () => {
     const data = JSON.parse(out.lines[0]!);
     expect(data.map((d: any) => d.account)).toEqual(["bravo", "personal"]);
     expect(data[0].stopped).not.toBeNull();
+  });
+});
+
+describe("backfill-devices", () => {
+  const ID = "aaaaaaaa-1111-2222-3333-444444444444";
+  async function seeded() {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    put(path.join(home, ".claude", "projects", "p1", `${ID}.jsonl`), "one\n");
+    const store = memoryStore();
+    await run("sync", {}, store);
+    return store;
+  }
+
+  it("requires --others and refuses this device", async () => {
+    const store = await seeded();
+    expect((await run("backfill-devices", {}, store)).exitCode).toBe(1);
+    const same = await run("backfill-devices", { others: "mac-a" }, store);
+    expect(same.exitCode).toBe(1);
+    expect(same.lines[0]).toContain("not this one");
+  });
+
+  it("stamps legacy entries with the --others device when the file is not here; --dry-run writes nothing", async () => {
+    const store = await seeded();
+    const key = readFileSync(path.join(home, "sessions.key"), "utf8").trim();
+    const name = objectName(key, "_manifest");
+    const got = (await store.get(name))!;
+    const m = JSON.parse(new TextDecoder().decode(await decrypt(key, got.data)));
+    const rel = `.claude/p1/${ID}.jsonl`;
+    delete m[rel].device;
+    delete m[rel].lastDevice;
+    await store.put(name, await encrypt(key, new TextEncoder().encode(JSON.stringify(m))), { ifMatch: got.etag });
+    rmSync(path.join(home, ".claude", "projects", "p1", `${ID}.jsonl`));
+    const etag = (await store.get(name))!.etag;
+    expect(await run("backfill-devices", { others: "mac-b", dryRun: true }, store)).toEqual({ lines: ["dry run: mac-b: 1 entries"], exitCode: 0 });
+    expect((await store.get(name))!.etag).toBe(etag);
+    expect(await run("backfill-devices", { others: "mac-b" }, store)).toEqual({ lines: ["mac-b: 1 entries"], exitCode: 0 });
+    const after = JSON.parse(new TextDecoder().decode(await decrypt(key, (await store.get(name))!.data)));
+    expect(after[rel]).toMatchObject({ device: "mac-b", lastDevice: "mac-b" });
+  });
+
+  it("has nothing to do once every entry has a device", async () => {
+    const store = await seeded();
+    expect(await run("backfill-devices", { others: "mac-b" }, store)).toEqual({ lines: ["nothing to backfill"], exitCode: 0 });
   });
 });
 
@@ -741,5 +839,36 @@ describe("forget", () => {
     const r = await run("forget", { sessionId: ID, yes: true }, store);
     expect(r).toEqual({ lines: [`another sync is running (pid ${process.pid})`], exitCode: 1 });
     expect(existsSync(file())).toBe(true);
+  });
+});
+
+describe("sync then list", () => {
+  it("maps profile roots and a symlinked ~/.claude/projects to their rel, and another Mac sees the origin", async () => {
+    const gcp = path.join(home, ".claude-gcp");
+    const real = path.join(home, "agent-sync", ".claude", "projects");
+    mkdirSync(real, { recursive: true });
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    symlinkSync(real, path.join(home, ".claude", "projects"));
+    const ident = path.join(home, "id", "p");
+    put(path.join(ident, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-p" } }));
+    symlinkSync(path.join(home, ".claude", "projects"), path.join(ident, "projects"));
+    writeConfig(bucketYaml(), [{ accounts: [{ kind: "profile", configDir: gcp }] }]);
+    writeCreds();
+    const store = memoryStore();
+    expect((await run("init", {}, store)).exitCode).toBe(0);
+    const line = (id: string) => JSON.stringify({ type: "user", timestamp: "2026-11-23T11:00:00.000Z", cwd: home, message: { content: id } }) + "\n";
+    put(path.join(gcp, "projects", "-slug", "aaaaaaaa-1.jsonl"), line("a"));
+    put(path.join(real, "-slug", "bbbbbbbb-2.jsonl"), line("b"));
+    expect((await run("sync", {}, store)).exitCode).toBe(0);
+    const ids = JSON.stringify([{ name: "p", directory: ident }]);
+    const makeRunner = () => fakeRunner({ "identity list --json": { code: 0, stdout: ids, stderr: "" } });
+    const list = async (env: NodeJS.ProcessEnv) =>
+      JSON.parse((await run("list", { json: true, makeRunner, env, now: () => new Date("2026-11-24T00:00:00Z") }, store)).lines[0]!);
+    const here = await list({ BATON_DEVICE: "mac-a" });
+    const by = (data: { sessionId: string }[], id: string) => data.find((d) => d.sessionId.startsWith(id));
+    expect(by(here, "aaaaaaaa")).toMatchObject({ device: "mac-a", lastDevice: "mac-a", local: true });
+    expect(by(here, "bbbbbbbb")).toMatchObject({ device: "mac-a", lastDevice: "mac-a", local: true });
+    const other = await list({ BATON_DEVICE: "mac-b" });
+    expect(by(other, "aaaaaaaa")).toMatchObject({ device: "mac-a", local: false });
   });
 });

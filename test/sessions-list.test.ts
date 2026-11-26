@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { projectDirName } from "../src/handoff/transcripts.js";
-import { accountNames, inWorktree, listSessions, readLaunches, recordLaunch } from "../src/sessions/list.js";
+import { accountNames, deviceLabel, inWorktree, listSessions, readLaunches, recordLaunch } from "../src/sessions/list.js";
 
 let tmp: string;
 beforeEach(() => {
@@ -156,5 +156,24 @@ describe("launch log", () => {
 
   it("returns an empty map when the file is missing", () => {
     expect(readLaunches(path.join(tmp, "nope")).size).toBe(0);
+  });
+});
+
+describe("deviceLabel", () => {
+  it("says local for this Mac and the name for another one", () => {
+    expect(deviceLabel("mac-a", "mac-a", "mac-a")).toBe("local");
+    expect(deviceLabel("mac-b", "mac-b", "mac-a")).toBe("mac-b");
+  });
+
+  it("shows origin→last only when they differ", () => {
+    expect(deviceLabel("mac-b", "mac-a", "mac-a")).toBe("mac-b→local");
+    expect(deviceLabel("mac-a", "mac-b", "mac-a")).toBe("local→mac-b");
+  });
+
+  it("shows ? for unknown, and keeps a known writer next to an unknown origin", () => {
+    expect(deviceLabel(null, null, "mac-a")).toBe("?");
+    expect(deviceLabel(undefined, undefined, "mac-a")).toBe("?");
+    expect(deviceLabel(null, "mac-b", "mac-a")).toBe("?→mac-b");
+    expect(deviceLabel("mac-b", null, "mac-a")).toBe("mac-b");
   });
 });

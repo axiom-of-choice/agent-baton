@@ -263,6 +263,26 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
       process.exitCode = out.exitCode;
     });
   sessions
+    .command("backfill-devices")
+    .description("one-time: record which Mac first uploaded entries made before devices were tracked; run it on the Mac that never downloaded the other Mac's uploads")
+    .requiredOption("--others <device>", "device name (as baton device prints it) of the Mac whose uploads are not on this one")
+    .option("--dry-run", "print the counts, without writing")
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .action(async (opts: { others: string; config?: string; dryRun?: boolean }) => {
+      const out = await runSessions({
+        sub: "backfill-devices",
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        others: opts.others,
+        dryRun: opts.dryRun,
+        makeStore: deps.makeStore,
+        now: deps.now,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  sessions
     .command("syncthing-setup")
     .description("move each profile's projects folder into the Syncthing folder and leave a symlink")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")

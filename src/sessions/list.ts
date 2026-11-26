@@ -46,7 +46,24 @@ export function recordLaunch(file: string, l: { sessionId: string; account: stri
   fs.appendFileSync(file, `${JSON.stringify(l)}\n`);
 }
 
-export type Listed = SessionSummary & { account: string; cwdExists: boolean; openPid?: number; openCwd?: string; openJob?: string };
+// device: Mac that first uploaded the session; lastDevice: Mac that last wrote it; null when unknown.
+export type Listed = SessionSummary & {
+  account: string;
+  cwdExists: boolean;
+  openPid?: number;
+  openCwd?: string;
+  openJob?: string;
+  device?: string | null;
+  lastDevice?: string | null;
+  local?: boolean;
+};
+
+/** `local` for this Mac, the device name otherwise, `?` when unknown; `origin→last` when they differ. */
+export function deviceLabel(device: string | null | undefined, lastDevice: string | null | undefined, thisDevice: string): string {
+  const name = (d: string | null | undefined): string => (d == null ? "?" : d === thisDevice ? "local" : d);
+  const origin = name(device);
+  return lastDevice != null && lastDevice !== device ? `${origin}→${name(lastDevice)}` : origin;
+}
 
 const isDir = (p: string): boolean => {
   try {

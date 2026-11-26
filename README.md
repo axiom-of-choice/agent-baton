@@ -120,13 +120,14 @@ Launching
 
 Sessions
 
-- `baton sessions list [--days <n>] [--stopped] [--here] [--all] [--json]` lists sessions of every profile with their account, newest first.
+- `baton sessions list [--days <n>] [--stopped] [--here] [--all] [--json]` lists sessions of every profile with their account, newest first. A device column follows the account: `local` for sessions first uploaded from this Mac, the Mac's name otherwise, `origin→last` when another Mac wrote the latest content, `?` when unknown. `--json` adds `device`, `lastDevice` and `local`. It reads `<stateDir>/session-devices.json`, which every sync refreshes.
 - `baton resume [text] [--account <name>] [--days <n>] [--yes]` picks a session and an account and continues it from the right folder. A session running in the background (`claude --bg`) is stopped first, or opened with `claude attach`, as you choose.
 - `baton sessions init` creates the age key for the bucket. It never overwrites an existing key.
 - `baton sessions sync [--dry-run] [--quiet] [--timestamp]` uploads and downloads transcripts.
 - `baton sessions status` shows mode, roots and counts.
 - `baton sessions switch <session-id> [--to <n>] [--root <profile>]` lists a session's branches, or picks the one Claude continues.
 - `baton sessions forget <session-id> [--yes] [--dry-run]` stops syncing a session.
+- `baton sessions backfill-devices --others <device> [--dry-run]` is a one-time command for entries uploaded before devices were tracked: files present on this Mac get this device, the rest get `--others`. Run it once, on the Mac that never downloaded the other Mac's uploads, with `--others` set to the other Mac's name (`baton device`). Entries that already have a device are untouched.
 - `baton sessions syncthing-setup [--dry-run] [--switch]` moves each profile's projects folder into the Syncthing folder and leaves a symlink.
 
 Handoff
@@ -138,6 +139,7 @@ Handoff
 - Content is encrypted with age. Object names are HMACs, so the bucket shows no session ids or paths.
 - Every write is conditional, so two Macs cannot overwrite each other.
 - It never deletes. `sessions forget` marks the session forgotten in the bucket and moves local files to `<stateDir>/forgotten`.
+- Every Mac must run a baton version with device tracking: older versions rebuild manifest entries and drop `device` and `lastDevice`.
 - If two Macs extend the same transcript, the branches are merged. `sessions switch` shows them and picks the one Claude continues.
 
 ## Secrets

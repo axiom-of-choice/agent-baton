@@ -26,8 +26,11 @@ export type Action =
   | { kind: "merged"; rel: string; branches: number; continuing: Branch }
   | { kind: "symlink"; rel: string; link: string };
 
-type Entry = { name: string; sha256: string; size: number; forgotten?: string };
+// `device` is the Mac that first uploaded the file; `lastDevice` the one that last wrote its content.
+// Both are missing on entries made before they existed.
+type Entry = { name: string; sha256: string; size: number; forgotten?: string; device?: string; lastDevice?: string };
 type Manifest = Record<string, Entry>;
+export type DeviceInfo = { device?: string; lastDevice?: string };
 type State = Record<string, { etag: string; sha256: string; size: number }>;
 
 const MAX_ATTEMPTS = 3;
@@ -90,6 +93,45 @@ function writeAtomic(abs: string, data: Uint8Array, mode = 0o600): void {
   renameSync(tmp, abs);
 }
 
+const CACHE_NAME = "session-devices.json";
+
+/** Origin and last writer of every manifest entry, for commands that must work offline. */
+function writeDeviceCache(stateFile: string, m: Manifest): void {
+  const out: Record<string, DeviceInfo> = {};
+  for (const rel of Object.keys(m).sort()) {
+    const e = m[rel]!;
+    out[rel] = {
+      ...(e.device === undefined ? {} : { device: e.device }),
+      ...(e.lastDevice === undefined ? {} : { lastDevice: e.lastDevice }),
+    };
+  }
+  const file = path.join(path.dirname(stateFile), CACHE_NAME);
+  const text = JSON.stringify(out, null, 2);
+  try {
+    if (readFileSync(file, "utf8") === text) return;
+  } catch {
+    /* missing: write it */
+  }
+  writeAtomic(file, new TextEncoder().encode(text));
+}
+
+/** Missing or unreadable file means every session is unknown. */
+export function readDeviceCache(stateDir: string): Map<string, DeviceInfo> {
+  try {
+    const v: unknown = JSON.parse(readFileSync(path.join(stateDir, CACHE_NAME), "utf8"));
+    if (v && typeof v === "object") return new Map(Object.entries(v as Record<string, DeviceInfo>));
+  } catch {
+    /* no cache yet */
+  }
+  return new Map();
+}
+
+/** The device fields of an entry that is rebuilt without new content from this Mac. */
+const carry = (old: Entry | undefined): DeviceInfo => ({
+  ...(old?.device === undefined ? {} : { device: old.device }),
+  ...(old?.lastDevice === undefined ? {} : { lastDevice: old.lastDevice }),
+});
+
 async function readManifest(store: Store, key: string): Promise<{ m: Manifest; etag: string | null }> {
   const got = await store.get(objectName(key, MANIFEST_NAME));
   if (!got) return { m: {}, etag: null };
@@ -135,6 +177,19 @@ function moveAside(abs: string, rel: string, base: string): void {
   }
 }
 
+/** Resolves a rel to an absolute path, or null if it is not one of ours. */
+function absFor(rootOf: Map<string, string>, rel: string): string | null {
+  const i = rel.indexOf("/");
+  if (i <= 0) return null;
+  const dir = rootOf.get(rel.slice(0, i));
+  const within = rel.slice(i + 1);
+  if (!dir || !within) return null;
+  const parts = within.split("/");
+  if (parts.some((p) => p === "" || p === "." || p === "..")) return null;
+  if (!eligible(within)) return null;
+  return path.join(dir, ...parts);
+}
+
 function loadState(file: string): State {
   try {
     const v: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -166,24 +221,15 @@ export async function syncRoots(o: {
   }
   const rootOf = new Map(roots.map((r) => [r.profile, r.dir]));
   const state = loadState(o.stateFile);
+  // What this run wrote, so a retry after a failed manifest write still knows who wrote the object.
+  const putSeen = new Map<string, { sha: string; device?: string }>();
   const results = new Map<string, Action>();
   const record = (a: Action): void => {
     const prev = results.get(a.rel);
     if (!prev || prev.kind === "same" || a.kind !== "same") results.set(a.rel, a);
   };
 
-  /** Resolves a rel to an absolute path, or null if it is not one of ours. */
-  const absOf = (rel: string): string | null => {
-    const i = rel.indexOf("/");
-    if (i <= 0) return null;
-    const dir = rootOf.get(rel.slice(0, i));
-    const within = rel.slice(i + 1);
-    if (!dir || !within) return null;
-    const parts = within.split("/");
-    if (parts.some((p) => p === "" || p === "." || p === "..")) return null;
-    if (!eligible(within)) return null;
-    return path.join(dir, ...parts);
-  };
+  const absOf = (rel: string): string | null => absFor(rootOf, rel);
 
   const conflictCopy = (abs: string, rel: string, remote: Uint8Array): string => {
     const ext = abs.endsWith(".md") ? ".md" : ".jsonl";
@@ -271,7 +317,13 @@ export async function syncRoots(o: {
       };
 
       const adopt = (entry: Entry): void => {
-        if (!inManifest || inManifest.sha256 !== entry.sha256 || inManifest.size !== entry.size) {
+        if (
+          !inManifest ||
+          inManifest.sha256 !== entry.sha256 ||
+          inManifest.size !== entry.size ||
+          inManifest.device !== entry.device ||
+          inManifest.lastDevice !== entry.lastDevice
+        ) {
           next[rel] = entry;
           manifestChanged = true;
         }
@@ -284,7 +336,10 @@ export async function syncRoots(o: {
         const h = sha(data);
         const etag = await store.put(name, await encrypt(key, data), cond);
         newState[rel] = { etag, sha256: h, size: data.length };
-        next[rel] = { name, sha256: h, size: data.length };
+        // Origin is kept, or set on the first upload; a legacy entry with content stays without one.
+        const device = inManifest?.device ?? (inManifest && hasRemote ? undefined : o.device);
+        putSeen.set(rel, { sha: h, ...(device === undefined ? {} : { device }) });
+        next[rel] = { name, sha256: h, size: data.length, ...(device === undefined ? {} : { device }), lastDevice: o.device };
         manifestChanged = true;
       };
 
@@ -385,7 +440,7 @@ export async function syncRoots(o: {
         const got = await fetchRemote();
         if (!got) continue; // listed object vanished; leave it for the next run
         // The object is always a complete version; its real sha wins over the manifest.
-        const entry: Entry = { name, sha256: sha(got.data), size: got.data.length };
+        const entry: Entry = { name, sha256: sha(got.data), size: got.data.length, ...carry(inManifest) };
         download(got.data, got.etag, entry);
         continue;
       }
@@ -407,7 +462,17 @@ export async function syncRoots(o: {
         if (!got) return false;
         remoteData = got.data;
         remoteEtag = got.etag;
-        const entry: Entry = { name, sha256: sha(got.data), size: got.data.length };
+        const h = sha(got.data);
+        const entry: Entry = { name, sha256: h, size: got.data.length, ...carry(inManifest) };
+        // The object is ours when this run wrote it, or when it equals our file and nothing else knows it.
+        const mine = putSeen.get(rel);
+        if (mine?.sha === h) {
+          entry.lastDevice = o.device;
+          if (mine.device !== undefined) entry.device = mine.device;
+        } else if (!inManifest && L?.sha === h) {
+          entry.device = o.device;
+          entry.lastDevice = o.device;
+        }
         remoteEntry = entry;
         return true;
       };
@@ -478,6 +543,7 @@ export async function syncRoots(o: {
     if (manifestChanged) {
       await writeManifest(store, key, next, manifestEtag);
     }
+    writeDeviceCache(o.stateFile, next);
     // State is saved only once the remote manifest agrees with it.
     if (JSON.stringify(newState) !== JSON.stringify(state)) {
       writeAtomic(o.stateFile, new TextEncoder().encode(JSON.stringify(newState, null, 2)));
@@ -504,6 +570,7 @@ export async function forgetSession(o: {
   roots: Root[];
   store: Store;
   key: string;
+  device: string;
   stateFile: string;
   id: string;
   dryRun: boolean;
@@ -538,7 +605,7 @@ export async function forgetSession(o: {
       if (have) entry = { ...have, forgotten: o.nowIso };
       else {
         const data = readFileSync(local.get(rel) as string);
-        entry = { name: objectName(key, rel), sha256: sha(data), size: data.length, forgotten: o.nowIso };
+        entry = { name: objectName(key, rel), sha256: sha(data), size: data.length, forgotten: o.nowIso, device: o.device, lastDevice: o.device };
       }
       next[rel] = entry;
       changed = true;
@@ -555,4 +622,37 @@ export async function forgetSession(o: {
   }
   writeAtomic(o.stateFile, new TextEncoder().encode(JSON.stringify(state, null, 2)));
   return res;
+}
+
+/**
+ * Stamps entries that have no `device`: files present under a local root get this Mac,
+ * the rest get `others`. Entries that already have a `device` are untouched.
+ * Returns how many entries each device got; with `dryRun` nothing is written.
+ */
+export async function backfillDevices(o: {
+  roots: Root[];
+  store: Store;
+  key: string;
+  device: string;
+  others: string;
+  stateFile: string;
+  dryRun: boolean;
+}): Promise<Record<string, number>> {
+  const rootOf = new Map(o.roots.map((r) => [r.profile, r.dir]));
+  return withRetries(async () => {
+    const { m, etag } = await readManifest(o.store, o.key);
+    const next: Manifest = { ...m };
+    const counts: Record<string, number> = {};
+    for (const [rel, e] of Object.entries(m)) {
+      if (e.device !== undefined) continue;
+      const abs = absFor(rootOf, rel);
+      const device = abs !== null && existsSync(abs) ? o.device : o.others;
+      next[rel] = { ...e, device, lastDevice: e.lastDevice ?? device };
+      counts[device] = (counts[device] ?? 0) + 1;
+    }
+    if (o.dryRun || Object.keys(counts).length === 0) return counts;
+    await writeManifest(o.store, o.key, next, etag);
+    writeDeviceCache(o.stateFile, next);
+    return counts;
+  });
 }
