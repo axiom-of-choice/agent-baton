@@ -70,7 +70,7 @@ describe("missing identities (T2.6)", () => {
     const out = await runCommand({ mode: "sync", configPath: path.join(home, "config.yaml"), home, makeRunner: () => runner });
 
     expect(out.lines).toContain(
-      '[missing] identity alpha: run "agent-shim identity add alpha" then "agent-shim run @alpha" and /login',
+      '[missing] identity alpha: run "baton login alpha"',
     );
     expect(runner.calls.some((c) => c.includes("baton-alpha"))).toBe(false);
     expect(runner.calls.some((c) => c.includes("@alpha"))).toBe(false);

@@ -11,6 +11,7 @@ import { importSessions } from "./commands/import-sessions.js";
 import { runSessions, type StoreOptions } from "./commands/sessions.js";
 import type { Store } from "./sessions/store.js";
 import { resume } from "./commands/resume.js";
+import { login, type Spawner } from "./commands/login.js";
 import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
@@ -24,6 +25,7 @@ export type CliDeps = {
   env: NodeJS.ProcessEnv;
   makeRunner: (bin: string) => Runner;
   spawn: SpawnFn;
+  spawner?: Spawner;
   stdin: () => Promise<string>;
   makeStore?: (o: StoreOptions) => Store;
   now?: () => Date;
@@ -315,6 +317,22 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
     .description("print the device name used to pick per-device folders")
     .action(() => console.log(deviceName(deps.env)));
   addApplyCommand(program, "sync", "sync", "apply the manifests: write files and configure agent-shim");
+  program
+    .command("login")
+    .description("add missing agent-shim identities and sign in to accounts")
+    .argument("[account]", "subscription name or profile folder to sign in again (default: everything missing)")
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .action(async (account: string | undefined, opts: { config?: string }) => {
+      const out = await login({
+        configPath: resolveConfigPath(opts.config, deps.env, deps.home),
+        home: deps.home,
+        account,
+        makeRunner: deps.makeRunner,
+        spawner: deps.spawner,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
   addApplyCommand(program, "check", "check", "report what sync would change, without changing anything");
   addLaunchCommand(program, "run", "launch the agent for the client that owns this directory", deps, true);
   addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);

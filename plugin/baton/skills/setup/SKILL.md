@@ -80,16 +80,12 @@ Optional fields: `instructions`, `skills` (`all` or a list), `mcp: {file, approv
 
 ## 5. Accounts
 
-For each `subscription` that `agent-shim identity list` does not show:
-
 ```sh
-agent-shim identity add <name>
-agent-shim run @<name>      # the user types /login inside
+baton login             # every missing identity and every signed-out profile
+baton login <account>   # one subscription name or profile folder, even if already signed in
 ```
 
-Logging in needs the user at the keyboard. Tell them the command and wait; do not try to log in for them.
-
-For each `profile` folder: the user signs in with `CLAUDE_CONFIG_DIR=<folder> claude`.
+Logging in needs the user at the keyboard (they finish OAuth in the browser). Tell them the command and wait; do not try to log in for them.
 
 ## 6. Apply
 
@@ -129,7 +125,7 @@ Syncthing: `sessions: {mode: syncthing}`, share the folder (default `~/agent-syn
 
 ## 8. Another Mac
 
-`baton instructions new-mac` prints the steps. In short: same config and source folder, copy the two secret files, sign in to every identity again (logins stay in the old Mac's Keychain), `baton sync`, `baton sessions sync`.
+`baton instructions new-mac` prints the steps. In short: same config and source folder, copy the two secret files, `baton login` to sign in to every account again (logins stay in the old Mac's Keychain), `baton sync`, `baton sessions sync`.
 
 ## Rules
 
