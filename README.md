@@ -109,6 +109,7 @@ Setup
 
 - `baton sync` writes the files and configures agent-shim.
 - `baton check` reports what `sync` would change, without changing anything.
+- `baton login [account]` adds the missing agent-shim identities and signs in. With no argument it handles every subscription whose identity is missing and every profile that is signed out. With an account (a subscription name or a profile folder) it signs that one in again.
 - `baton device` prints the device name used to pick per-device folders.
 - `baton import-sessions --from <configDir> [--client <name>] [--dry-run]` copies a client's transcripts from an old Claude profile into the folder its baton account uses.
 

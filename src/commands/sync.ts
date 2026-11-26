@@ -83,7 +83,7 @@ async function checkDirs(
   return { lines, files, missing };
 }
 
-async function listIdentities(runner: Runner): Promise<{ names: Set<string> } | { error: string }> {
+export async function listIdentities(runner: Runner): Promise<{ names: Set<string> } | { error: string }> {
   const res = await runner.run(["identity", "list", "--json"]);
   if (res.code !== 0) return { error: `identity list --json: ${res.stderr}` };
   try {
@@ -139,7 +139,7 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
       const dropped = dropMissingIdentities(plan, ids.names);
       missing = dropped.missing;
       for (const i of missing) {
-        lines.push(`[missing] identity ${i}: run "agent-shim identity add ${i}" then "agent-shim run @${i}" and /login`);
+        lines.push(`[missing] identity ${i}: run "baton login ${i}"`);
       }
       const shim = await syncShim(dropped.ops, runner, { check });
       for (const a of shim.applied) lines.push(`[shim] ${a}`);
