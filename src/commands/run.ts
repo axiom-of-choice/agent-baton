@@ -186,6 +186,8 @@ export async function run(req: LaunchRequest, spawnFn: SpawnFn = nodeSpawn, stde
 
   // Claude does not record which account resumed a session, so baton keeps its own log.
   const resumed = resumeId(req.passthrough);
+  // Printed so a resume that opens the wrong transcript can be traced to its folder and command.
+  if (resumed) stderr.write(`cwd: ${req.cwd}\ncommand: ${describeCommand(p.launch)}\n`);
   const pinned = req.accountName !== undefined || req.accountIndex !== undefined;
   if (resumed && pinned && p.account.kind === "subscription") {
     try {

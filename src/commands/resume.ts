@@ -144,6 +144,7 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
       passthrough: ["--resume", chosen.sessionId],
       makeRunner: req.makeRunner,
     };
+    stderr.write(`transcript: ${tilde(chosen.file, req.home)}\n`);
     return await run(launch, req.spawn, stderr);
   } catch (e) {
     return err(msg(e));

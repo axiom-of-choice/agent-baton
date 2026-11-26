@@ -223,6 +223,16 @@ describe("resume", () => {
       expect(e.lines.join("")).toContain("warning:");
     });
 
+    it("prints the transcript, folder and command before launching", async () => {
+      const file = session(ID, proj);
+      const e = errors();
+      await resume(req({ spawn: fakeSpawn() as never }), e.stream);
+      const text = e.lines.join("");
+      expect(text).toContain(`transcript: ~/${path.relative(home, file)}`);
+      expect(text).toContain(`cwd: ${proj}`);
+      expect(text).toMatch(new RegExp(`command: .*--resume.*${ID}`));
+    });
+
     describe("background session", () => {
       const bg = () => {
         session(ID, proj);
