@@ -3,13 +3,13 @@ import path from "node:path";
 import { branchesOf, switchBranch } from "../sessions/merge.js";
 import { generateKey } from "../sessions/crypto.js";
 import { deviceName } from "../device.js";
-import { forgetSession, forgottenDir, type Root, scan, syncRoots } from "../sessions/engine.js";
+import { backfillDevices, forgetSession, forgottenDir, readDeviceCache, type Root, scan, syncRoots } from "../sessions/engine.js";
 import { realRunner } from "../shim/runner.js";
 import { readCredentials, s3Store, type Store } from "../sessions/store.js";
 import { canonicalPath, resolvePath } from "../paths.js";
 import { identityDirectories } from "../handoff/hooks.js";
 import type { Runner } from "../shim/runner.js";
-import { accountNames, inWorktree, type Listed, listSessions, readLaunches } from "../sessions/list.js";
+import { accountNames, deviceLabel, inWorktree, type Listed, listSessions, readLaunches } from "../sessions/list.js";
 import { liveSessions, pidAlive } from "../sessions/live.js";
 import { loadClients } from "./clients.js";
 import { resolveConfigPath } from "./sync.js";
@@ -24,7 +24,7 @@ export type StoreOptions = {
 };
 
 export type SessionsRequest = {
-  sub: "init" | "sync" | "status" | "syncthing-setup" | "switch" | "list" | "forget";
+  sub: "init" | "sync" | "status" | "syncthing-setup" | "switch" | "list" | "forget" | "backfill-devices";
   home: string;
   env: NodeJS.ProcessEnv;
   configPath?: string;
@@ -46,6 +46,8 @@ export type SessionsRequest = {
   json?: boolean;
   all?: boolean;
   isAlive?: (pid: number) => boolean;
+  // backfill-devices only
+  others?: string;
   // forget only
   yes?: boolean;
   isTTY?: boolean;
@@ -194,8 +196,8 @@ export function tilde(p: string, home: string): string {
 
 const FOLDER_MAX = 50;
 
-// MM-DD HH:mm  account  LIMIT  OPEN  folder  title  id8
-export function sessionLines(list: Listed[], home: string): string[] {
+// MM-DD HH:mm  account  device  LIMIT  OPEN  folder  title  id8
+export function sessionLines(list: Listed[], home: string, thisDevice: string): string[] {
   const rows = list.map((l) => {
     const d = new Date(l.lastTimestamp ?? "");
     const when = Number.isNaN(d.getTime())
@@ -203,9 +205,9 @@ export function sessionLines(list: Listed[], home: string): string[] {
       : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     let folder = l.lastCwd === undefined ? "?" : `${tilde(l.lastCwd, home)}${l.cwdExists ? "" : " (moved)"}`;
     if (folder.length > FOLDER_MAX) folder = `…${folder.slice(-(FOLDER_MAX - 1))}`;
-    return { cols: [when, l.account, l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : l.openJob === undefined ? "OPEN" : "BG", folder], tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
+    return { cols: [when, l.account, deviceLabel(l.device, l.lastDevice, thisDevice), l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : l.openJob === undefined ? "OPEN" : "BG", folder], tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
   });
-  const widths = [0, 1, 2, 3, 4].map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
+  const widths = [0, 1, 2, 3, 4, 5].map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
   return rows.map((r) =>
     [...r.cols.map((c, i) => c.padEnd(widths[i]!)).filter((_, i) => widths[i]! > 0), ...r.tail].join("  "),
   );
@@ -224,7 +226,7 @@ export async function sessionRoots(
 }
 
 export async function collectListed(
-  req: Pick<SessionsRequest, "home" | "makeRunner" | "now" | "days" | "isAlive">,
+  req: Pick<SessionsRequest, "home" | "env" | "makeRunner" | "now" | "days" | "isAlive">,
   config: { agentShimBin: string },
   clients: { accounts: { kind: string; configDir?: string }[] }[],
   stateDir: string,
@@ -241,7 +243,18 @@ export async function collectListed(
     sinceMs: nowMs - (req.days ?? 14) * 86_400_000,
     launches: readLaunches(path.join(stateDir, "launches.jsonl")),
   });
-  return listed.map((l) => {
+  const thisDevice = deviceName(req.env);
+  const devices = readDeviceCache(stateDir);
+  // A listed file sits under the realpath of a synced root; its rel is <profile>/<path under projects>.
+  const synced = collectRoots(req.home, clients, false);
+  const withDevices = (l: Listed): Listed => {
+    const root = synced.find((r) => l.file.startsWith(`${r.dir}${path.sep}`));
+    const info = root && devices.get(`${root.profile}/${path.relative(root.dir, l.file).split(path.sep).join("/")}`);
+    const device = info?.device ?? null;
+    return { ...l, device, lastDevice: info?.lastDevice ?? null, local: device === thisDevice };
+  };
+  return listed.map((l0) => {
+    const l = withDevices(l0);
     const o = live.get(l.sessionId);
     if (o === undefined) return l;
     return { ...l, openPid: o.pid, ...(o.cwd === undefined ? {} : { openCwd: o.cwd }), ...(o.job === undefined ? {} : { openJob: o.job }) };
@@ -272,7 +285,7 @@ async function listCommand(
     );
   }
   if (req.json) return { lines: [JSON.stringify(out, null, 2)], exitCode: 0 };
-  return { lines: sessionLines(out, req.home), exitCode: 0 };
+  return { lines: sessionLines(out, req.home, deviceName(req.env)), exitCode: 0 };
 }
 
 function branchedCount(roots: LocalRoot[]): number {
@@ -502,6 +515,23 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
   });
 
   if (req.sub === "forget") return forgetCommand(req, roots, store, key, stateDir, stateFile);
+
+  if (req.sub === "backfill-devices") {
+    const device = deviceName(req.env);
+    const others = (req.others ?? "").trim().toLowerCase();
+    if (others === "") return fail("--others <device> is required");
+    if (others === device) return fail(`--others must name the other Mac, not this one (${device})`);
+    try {
+      const counts = await backfillDevices({ roots, store, key, device, others, stateFile, dryRun: req.dryRun === true });
+      const prefix = req.dryRun ? "dry run: " : "";
+      const lines = Object.entries(counts)
+        .sort(([x], [y]) => (x < y ? -1 : 1))
+        .map(([d, n]) => `${prefix}${d}: ${n} entries`);
+      return { lines: lines.length === 0 ? ["nothing to backfill"] : lines, exitCode: 0 };
+    } catch (err) {
+      return fail(`backfill failed: ${msg(err)}`);
+    }
+  }
 
   const nowIso = (req.now ?? (() => new Date()))().toISOString();
   let actions;
