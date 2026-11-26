@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import path from "node:path";
 import { compile } from "../compile/compile.js";
 import { CompileError } from "../compile/validate.js";
 import { deviceName } from "../device.js";
@@ -42,6 +43,7 @@ export type LoginRequest = {
   device?: string;
   makeRunner?: (bin: string) => Runner;
   spawner?: Spawner;
+  log?: (line: string) => void;
 };
 
 type Target = { kind: "subscription"; name: string } | { kind: "profile"; name: string };
@@ -79,7 +81,8 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
 
   let selected = targets;
   if (req.account !== undefined) {
-    const arg = req.account.startsWith("~") ? resolvePath(req.account, { home, source: home }) : req.account;
+    const pathLike = /^[~/.]/.test(req.account);
+    const arg = pathLike ? path.resolve(resolvePath(req.account, { home, source: home })) : req.account;
     selected = targets.filter((t) => t.name === arg);
     if (selected.length === 0) {
       return {
@@ -90,17 +93,30 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
   }
   const force = req.account !== undefined;
 
+  const log = req.log ?? ((line: string) => console.error(line));
   let present = new Set<string>();
+  let signedIn = new Set<string>();
+  let listError: string | undefined;
   if (selected.some((t) => t.kind === "subscription")) {
     const ids = await listIdentities(runner);
-    if ("error" in ids) return { lines: [`[error] ${ids.error}`], exitCode: 1 };
-    present = ids.names;
+    if ("error" in ids) {
+      listError = ids.error;
+      lines.push(`[error] ${ids.error}`);
+    } else {
+      present = ids.names;
+      signedIn = ids.signedIn;
+    }
   }
 
   for (const t of selected) {
     if (t.kind === "subscription") {
+      if (listError !== undefined) {
+        lines.push(`[error] identity ${t.name}: skipped, identity list failed`);
+        failed++;
+        continue;
+      }
       const exists = present.has(t.name);
-      if (exists && !force) {
+      if (exists && signedIn.has(t.name) && !force) {
         lines.push(`[ok] identity ${t.name} exists`);
         continue;
       }
@@ -113,6 +129,7 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
         }
         lines.push(`[added] identity ${t.name}`);
       }
+      log(`logging in ${t.name}`);
       const code = await spawner.interactive(bin, ["run", `@${t.name}`, "auth", "login"], {});
       if (code !== 0) {
         lines.push(`[error] login ${t.name}: exit ${code}`);
@@ -127,6 +144,7 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
         lines.push(`[ok] profile ${t.name} signed in`);
         continue;
       }
+      log(`logging in ${t.name}`);
       const code = await spawner.interactive("claude", ["auth", "login"], env);
       if (code !== 0) {
         lines.push(`[error] login ${t.name}: exit ${code}`);

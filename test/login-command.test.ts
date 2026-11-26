@@ -6,7 +6,8 @@ import { login, type Spawner } from "../src/commands/login.js";
 import { fakeRunner, type RunResult } from "../src/shim/runner.js";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
-const identities = (names: string[]) => ok(JSON.stringify(names.map((name) => ({ name }))));
+const identities = (names: string[], signedOut: string[] = []) =>
+  ok(JSON.stringify(names.map((name) => (signedOut.includes(name) ? { name } : { name, account: { email: "a@b.c" } }))));
 
 type Call = { kind: "capture" | "interactive"; cmd: string; args: string[]; env: Record<string, string> };
 
@@ -21,7 +22,7 @@ function fakeSpawner(opts: { signedOut?: string[]; failLogin?: string[] } = {}):
     },
     async interactive(cmd, args, env) {
       calls.push({ kind: "interactive", cmd, args, env });
-      const target = args[1] ?? env.CLAUDE_CONFIG_DIR ?? "";
+      const target = cmd === "claude" ? (env.CLAUDE_CONFIG_DIR ?? "") : (args[1] ?? "");
       return opts.failLogin?.includes(target) ? 1 : 0;
     },
   };
@@ -154,5 +155,90 @@ describe("login with an account", () => {
     expect(out.lines[0]).toContain("one");
     expect(out.lines[0]).toContain(path.join(home, ".claude-api"));
     expect(spawner.calls).toEqual([]);
+  });
+
+  it("matches a profile path with a trailing slash or a relative form", async () => {
+    const home = makeHome(["profile: ~/.claude-api"]);
+    for (const account of ["~/.claude-api/", path.join(home, ".claude-api") + "/", path.join(home, "x", "..", ".claude-api")]) {
+      const spawner = fakeSpawner();
+      const out = await login({ configPath: cfg(home), home, account, makeRunner: () => fakeRunner({}), spawner });
+      expect(out.exitCode, account).toBe(0);
+      expect(spawner.calls).toHaveLength(1);
+    }
+  });
+
+  it("adds then logs in a missing identity when forced", async () => {
+    const home = makeHome(["subscription: one"]);
+    const runner = fakeRunner({ "identity list --json": identities([]) });
+    const spawner = fakeSpawner();
+    const out = await login({ configPath: cfg(home), home, account: "one", makeRunner: () => runner, spawner });
+
+    expect(runner.calls).toContainEqual(["identity", "add", "one"]);
+    expect(spawner.calls.map((c) => c.args)).toEqual([["run", "@one", "auth", "login"]]);
+    expect(out.exitCode).toBe(0);
+  });
+});
+
+describe("login edge cases", () => {
+  it("logs in an identity that exists but is signed out, without identity add", async () => {
+    const home = makeHome(["subscription: one", "subscription: two"]);
+    const runner = fakeRunner({ "identity list --json": identities(["one", "two"], ["one"]) });
+    const spawner = fakeSpawner();
+    const out = await login({ configPath: cfg(home), home, makeRunner: () => runner, spawner });
+
+    expect(runner.calls.some((c) => c[1] === "add")).toBe(false);
+    expect(spawner.calls.map((c) => c.args)).toEqual([["run", "@one", "auth", "login"]]);
+    expect(out.lines).toContain("[ok] identity two exists");
+    expect(out.exitCode).toBe(0);
+  });
+
+  it("prints which account is being logged in before each spawn", async () => {
+    const home = makeHome(["subscription: one", "profile: ~/.claude-api"]);
+    const events: string[] = [];
+    const base = fakeSpawner({ signedOut: [path.join(home, ".claude-api")] });
+    const spawner: Spawner = {
+      capture: base.capture,
+      interactive: (cmd, args, env) => (events.push(`spawn ${cmd}`), base.interactive(cmd, args, env)),
+    };
+    const runner = fakeRunner({ "identity list --json": identities(["one"], ["one"]) });
+    await login({ configPath: cfg(home), home, makeRunner: () => runner, spawner, log: (l) => events.push(l) });
+
+    expect(events).toEqual([
+      "logging in one",
+      "spawn agent-shim",
+      `logging in ${path.join(home, ".claude-api")}`,
+      "spawn claude",
+    ]);
+  });
+
+  it("a failed identity list fails the subscriptions but still handles profiles", async () => {
+    const home = makeHome(["subscription: one", "profile: ~/.claude-api"]);
+    const runner = fakeRunner({ "identity list --json": { code: 1, stdout: "", stderr: "boom" } });
+    const spawner = fakeSpawner({ signedOut: [path.join(home, ".claude-api")] });
+    const out = await login({ configPath: cfg(home), home, makeRunner: () => runner, spawner, log: () => {} });
+
+    expect(out.lines.some((l) => l.includes("identity list --json: boom"))).toBe(true);
+    expect(spawner.calls.filter((c) => c.kind === "interactive").map((c) => c.cmd)).toEqual(["claude"]);
+    expect(out.exitCode).toBe(1);
+  });
+
+  it("a failed profile login exits 1", async () => {
+    const home = makeHome(["profile: ~/.claude-a", "profile: ~/.claude-b"]);
+    const a = path.join(home, ".claude-a");
+    const b = path.join(home, ".claude-b");
+    const spawner = fakeSpawner({ signedOut: [a, b], failLogin: [a] });
+    const out = await login({ configPath: cfg(home), home, makeRunner: () => fakeRunner({}), spawner, log: () => {} });
+
+    expect(out.lines).toContain(`[error] login ${a}: exit 1`);
+    expect(out.lines).toContain(`[logged in] ${b}`);
+    expect(out.exitCode).toBe(1);
+  });
+
+  it("returns exit 2 with [invalid] lines on a compile error", async () => {
+    const home = makeHome(["subscription: one"]);
+    fs.writeFileSync(path.join(home, "src", "clients", "beta.yaml"), "client: alpha\ndirs:\n  - ~/proj\naccounts:\n  - subscription: x\n");
+    const out = await login({ configPath: cfg(home), home, makeRunner: () => fakeRunner({}), spawner: fakeSpawner() });
+    expect(out.exitCode).toBe(2);
+    expect(out.lines.every((l) => l.startsWith("[invalid]"))).toBe(true);
   });
 });
