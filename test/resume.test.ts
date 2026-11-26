@@ -63,6 +63,7 @@ function prompts(over: Partial<Prompts> = {}) {
     pickAccount: vi.fn(async (items: { value: string }[]) => items[0]!.value),
     askFolder: vi.fn(async () => proj),
     confirmResume: vi.fn(async () => true),
+    backgroundAction: vi.fn(async () => "stop" as const),
     ...over,
   };
 }
@@ -222,21 +223,55 @@ describe("resume", () => {
       expect(e.lines.join("")).toContain("warning:");
     });
 
-    it("a background session: prints claude attach and stop with its job id, asks nothing, launches nothing", async () => {
-      session(ID, proj);
-      const dir = path.join(home, "ids", "bravo", "sessions");
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, "4242.json"), JSON.stringify({ pid: 4242, sessionId: ID, cwd: proj, kind: "bg", jobId: "11111111" }));
-      const spawn = fakeSpawn();
-      const p = prompts();
-      const e = errors();
-      expect(await resume(req({ spawn: spawn as never, prompts: p, isAlive: () => true }), e.stream)).toBe(1);
-      expect(p.confirmResume).not.toHaveBeenCalled();
-      expect(spawn).not.toHaveBeenCalled();
-      const text = e.lines.join("");
-      expect(text).toContain("running in the background");
-      expect(text).toContain("claude attach 11111111");
-      expect(text).toContain("claude stop 11111111");
+    describe("background session", () => {
+      const bg = () => {
+        session(ID, proj);
+        const dir = path.join(home, "ids", "bravo", "sessions");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "4242.json"), JSON.stringify({ pid: 4242, sessionId: ID, cwd: proj, kind: "bg", jobId: "11111111" }));
+      };
+      const calls = (spawn: ReturnType<typeof vi.fn>) => spawn.mock.calls.map((c) => [c[0], ...(c[1] as string[])].join(" "));
+
+      it("stop: runs claude stop with the job id, then resumes, without the window question", async () => {
+        bg();
+        const spawn = fakeSpawn();
+        const p = prompts({ backgroundAction: vi.fn(async () => "stop" as const) });
+        expect(await resume(req({ spawn: spawn as never, prompts: p, isAlive: () => true }), quiet)).toBe(0);
+        expect(p.backgroundAction).toHaveBeenCalledWith("11111111");
+        expect(p.confirmResume).not.toHaveBeenCalled();
+        const c = calls(spawn);
+        expect(c[0]).toBe("claude stop 11111111");
+        expect(c).toHaveLength(2);
+        expect(c[1]).toContain(`--resume ${ID}`);
+      });
+
+      it("stop that fails resumes nothing", async () => {
+        bg();
+        const spawn = vi.fn(() => {
+          const child = new EventEmitter();
+          setImmediate(() => child.emit("close", 1, null));
+          return child as never;
+        });
+        expect(await resume(req({ spawn: spawn as never, isAlive: () => true }), quiet)).toBe(1);
+        expect(spawn).toHaveBeenCalledTimes(1);
+      });
+
+      it("attach: runs claude attach and nothing else", async () => {
+        bg();
+        const spawn = fakeSpawn();
+        const p = prompts({ backgroundAction: vi.fn(async () => "attach" as const) });
+        await resume(req({ spawn: spawn as never, prompts: p, isAlive: () => true }), quiet);
+        expect(calls(spawn)).toEqual(["claude attach 11111111"]);
+        expect(p.pickAccount).not.toHaveBeenCalled();
+      });
+
+      it("cancel: runs nothing", async () => {
+        bg();
+        const spawn = fakeSpawn();
+        const p = prompts({ backgroundAction: vi.fn(async () => "cancel" as const) });
+        expect(await resume(req({ spawn: spawn as never, prompts: p, isAlive: () => true }), quiet)).toBe(0);
+        expect(spawn).not.toHaveBeenCalled();
+      });
     });
 
     it("a dead pid neither warns nor asks", async () => {

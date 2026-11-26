@@ -120,7 +120,7 @@ Launching
 Sessions
 
 - `baton sessions list [--days <n>] [--stopped] [--here] [--all] [--json]` lists sessions of every profile with their account, newest first.
-- `baton resume [text] [--account <name>] [--days <n>] [--yes]` picks a session and an account and continues it from the right folder.
+- `baton resume [text] [--account <name>] [--days <n>] [--yes]` picks a session and an account and continues it from the right folder. A session running in the background (`claude --bg`) is stopped first, or opened with `claude attach`, as you choose.
 - `baton sessions init` creates the age key for the bucket. It never overwrites an existing key.
 - `baton sessions sync [--dry-run] [--quiet] [--timestamp]` uploads and downloads transcripts.
 - `baton sessions status` shows mode, roots and counts.

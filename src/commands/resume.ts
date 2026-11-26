@@ -15,6 +15,7 @@ export type Prompts = {
   pickAccount: (items: { label: string; value: string }[]) => Promise<string>;
   askFolder: (defaultDir: string) => Promise<string>;
   confirmResume: () => Promise<boolean>;
+  backgroundAction: (job: string) => Promise<"stop" | "attach" | "cancel">;
 };
 
 export type ResumeRequest = {
@@ -101,14 +102,15 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     const labels = sessionLines(ordered, req.home);
     const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l })));
 
-    // Claude refuses to resume a background session, so asking would only lead to that error.
+    // Claude refuses to resume a background session, so it has to be stopped first, or opened as it is.
     if (chosen.openJob !== undefined) {
-      return err(
-        `session ${chosen.sessionId.slice(0, 8)} is running in the background. Open it with: claude attach ${chosen.openJob}\n` +
-          `Or stop it first, then run baton resume again: claude stop ${chosen.openJob}`,
-      );
-    }
-    if (chosen.openPid !== undefined) {
+      const job = chosen.openJob;
+      const action = await prompts.backgroundAction(job);
+      if (action === "cancel") return 0;
+      const claude = (args: string[]) => exec(req.spawn, "claude", args, { cwd: req.cwd, env: req.env }, stderr);
+      if (action === "attach") return await claude(["attach", job]);
+      if ((await claude(["stop", job])) !== 0) return err(`claude stop ${job} failed; nothing resumed`);
+    } else if (chosen.openPid !== undefined) {
       const where = chosen.openCwd === undefined ? "" : `, ${tilde(chosen.openCwd, req.home)}`;
       stderr.write(
         `warning: session ${chosen.sessionId.slice(0, 8)} is open in another Claude window (pid ${chosen.openPid}${where}). Close it first: two windows on one session make Claude save a separate copy.\n`,
@@ -148,6 +150,17 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
   }
 }
 
+function exec(spawn: SpawnFn, cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv }, stderr: NodeJS.WritableStream): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: "inherit" });
+    child.on("error", (e) => {
+      stderr.write(`cannot start ${cmd}: ${e.message}\n`);
+      resolve(127);
+    });
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+}
+
 async function realPrompts(): Promise<Prompts> {
   const { search, select, input, confirm } = await import("@inquirer/prompts");
   return {
@@ -163,5 +176,14 @@ async function realPrompts(): Promise<Prompts> {
     pickAccount: (items) => select({ message: "Account", choices: items.map((i) => ({ name: i.label, value: i.value })) }),
     askFolder: (def) => input({ message: "Folder was moved or deleted. New folder:", default: def }),
     confirmResume: () => confirm({ message: "Resume anyway?", default: false }),
+    backgroundAction: (job) =>
+      select({
+        message: `Session ${job} is running in the background`,
+        choices: [
+          { name: "Stop it and resume here", value: "stop" as const },
+          { name: "Open it (claude attach)", value: "attach" as const },
+          { name: "Cancel", value: "cancel" as const },
+        ],
+      }),
   };
 }

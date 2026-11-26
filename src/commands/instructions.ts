@@ -16,6 +16,7 @@ export const TOPICS: Topic[] = [
       '  baton resume "<text>"               only sessions whose title, first message or folder has <text>',
       "  baton resume --account <name>       skip the account question",
       "  It runs from the session's folder. If the folder moved, it asks for the new one.",
+      "  If the session runs in the background, it offers to stop it and resume, or to open it.",
       "",
       "Not in the list?",
       "  On the other Mac:          baton sessions sync, then list again",
