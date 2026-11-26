@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export type LiveSession = { pid: number; cwd?: string };
+// job is set for a background session (kind "bg"); `claude stop` and `claude attach` take it.
+export type LiveSession = { pid: number; cwd?: string; job?: string };
 
 export function pidAlive(pid: number): boolean {
   try {
@@ -35,7 +36,11 @@ export function liveSessions(dirs: string[], isAlive: (pid: number) => boolean =
         const e = JSON.parse(fs.readFileSync(path.join(real, n), "utf8"));
         if (!Number.isInteger(e?.pid) || typeof e.sessionId !== "string" || e.sessionId === "") continue;
         if (!isAlive(e.pid)) continue;
-        out.set(e.sessionId, { pid: e.pid, ...(typeof e.cwd === "string" ? { cwd: e.cwd } : {}) });
+        out.set(e.sessionId, {
+          pid: e.pid,
+          ...(typeof e.cwd === "string" ? { cwd: e.cwd } : {}),
+          ...(e.kind === "bg" && typeof e.jobId === "string" && e.jobId !== "" ? { job: e.jobId } : {}),
+        });
       } catch {
         // broken file
       }

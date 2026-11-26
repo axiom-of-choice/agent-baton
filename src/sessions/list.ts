@@ -46,7 +46,7 @@ export function recordLaunch(file: string, l: { sessionId: string; account: stri
   fs.appendFileSync(file, `${JSON.stringify(l)}\n`);
 }
 
-export type Listed = SessionSummary & { account: string; cwdExists: boolean; openPid?: number; openCwd?: string };
+export type Listed = SessionSummary & { account: string; cwdExists: boolean; openPid?: number; openCwd?: string; openJob?: string };
 
 const isDir = (p: string): boolean => {
   try {
@@ -56,9 +56,10 @@ const isDir = (p: string): boolean => {
   }
 };
 
-// Subagent worktrees live under <repo>/.claude/worktrees/ and would flood the list.
+// Subagent worktrees live under <repo>/.claude/worktrees/agent-<hex> and would flood the list.
+// Worktrees the user named sit in the same folder and stay listed.
 export const inWorktree = (l: Pick<SessionSummary, "lastCwd">): boolean =>
-  l.lastCwd !== undefined && l.lastCwd.split(path.sep).join("/").includes("/.claude/worktrees/");
+  l.lastCwd !== undefined && l.lastCwd.split(path.sep).join("/").includes("/.claude/worktrees/agent-");
 
 export function listSessions(o: {
   roots: string[];
@@ -147,5 +148,12 @@ export function listSessions(o: {
     out.push({ ...s, account, cwdExists: s.lastCwd !== undefined && isDir(s.lastCwd) });
   }
   const ts = (l: Listed): number => Date.parse(l.lastTimestamp ?? "") || 0;
-  return out.sort((a, b) => ts(b) - ts(a));
+  // Claude copies the whole transcript into the slug of every worktree a session enters, so one
+  // id can have several separate files. Only the one written last is the session to resume.
+  const newest = new Map<string, Listed>();
+  for (const l of out) {
+    const cur = newest.get(l.sessionId);
+    if (cur === undefined || ts(l) > ts(cur)) newest.set(l.sessionId, l);
+  }
+  return [...newest.values()].sort((a, b) => ts(b) - ts(a));
 }

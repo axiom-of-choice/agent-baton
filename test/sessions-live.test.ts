@@ -28,6 +28,15 @@ describe("liveSessions", () => {
     expect(live.get("s-live")).toEqual({ pid: 1, cwd: "/x" });
   });
 
+  it("records the job id of a background session only", () => {
+    const d = path.join(root, "a");
+    put(d, "1.json", JSON.stringify({ pid: 1, sessionId: "s-bg", kind: "bg", jobId: "abcd1234" }));
+    put(d, "2.json", JSON.stringify({ pid: 2, sessionId: "s-tty", kind: "interactive", jobId: "ffff0000" }));
+    const live = liveSessions([d], () => true);
+    expect(live.get("s-bg")).toEqual({ pid: 1, job: "abcd1234" });
+    expect(live.get("s-tty")).toEqual({ pid: 2 });
+  });
+
   it("reads a symlinked sessions folder once", () => {
     const a = path.join(root, "a");
     put(a, "1.json", JSON.stringify({ pid: 1, sessionId: "s1" }));

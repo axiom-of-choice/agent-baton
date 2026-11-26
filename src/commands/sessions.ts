@@ -203,7 +203,7 @@ export function sessionLines(list: Listed[], home: string): string[] {
       : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     let folder = l.lastCwd === undefined ? "?" : `${tilde(l.lastCwd, home)}${l.cwdExists ? "" : " (moved)"}`;
     if (folder.length > FOLDER_MAX) folder = `…${folder.slice(-(FOLDER_MAX - 1))}`;
-    return { cols: [when, l.account, l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : "OPEN", folder], tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
+    return { cols: [when, l.account, l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : l.openJob === undefined ? "OPEN" : "BG", folder], tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
   });
   const widths = [0, 1, 2, 3, 4].map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
   return rows.map((r) =>
@@ -243,7 +243,8 @@ export async function collectListed(
   });
   return listed.map((l) => {
     const o = live.get(l.sessionId);
-    return o === undefined ? l : { ...l, openPid: o.pid, ...(o.cwd === undefined ? {} : { openCwd: o.cwd }) };
+    if (o === undefined) return l;
+    return { ...l, openPid: o.pid, ...(o.cwd === undefined ? {} : { openCwd: o.cwd }), ...(o.job === undefined ? {} : { openJob: o.job }) };
   });
 }
 

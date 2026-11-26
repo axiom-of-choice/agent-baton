@@ -101,6 +101,13 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     const labels = sessionLines(ordered, req.home);
     const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l })));
 
+    // Claude refuses to resume a background session, so asking would only lead to that error.
+    if (chosen.openJob !== undefined) {
+      return err(
+        `session ${chosen.sessionId.slice(0, 8)} is running in the background. Open it with: claude attach ${chosen.openJob}\n` +
+          `Or stop it first, then run baton resume again: claude stop ${chosen.openJob}`,
+      );
+    }
     if (chosen.openPid !== undefined) {
       const where = chosen.openCwd === undefined ? "" : `, ${tilde(chosen.openCwd, req.home)}`;
       stderr.write(

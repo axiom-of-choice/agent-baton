@@ -112,6 +112,19 @@ describe("listSessions", () => {
     expect(listSessions({ ...base, roots: [root] })[0]?.cwdExists).toBe(false);
   });
 
+  it("keeps only the newest copy of a session id written into several worktree folders", () => {
+    const root = path.join(tmp, "projects");
+    const repo = path.join(tmp, "repo");
+    const wt = path.join(repo, ".claude", "worktrees", "feature-x");
+    session(root, projectDirName(repo), "s1", { ts: "2026-11-20T10:00:00Z", cwd: repo });
+    const newest = session(root, projectDirName(wt), "s1", { ts: "2026-11-22T10:00:00Z", cwd: wt });
+    session(root, "-other-worktree", "s1", { ts: "2026-11-21T10:00:00Z", cwd: wt });
+    const out = listSessions({ ...base, roots: [root] });
+    expect(out).toHaveLength(1);
+    expect(out[0]?.file).toBe(newest);
+    expect(out[0]?.lastCwd).toBe(wt);
+  });
+
   it("lets a recorded launch win over the owner", () => {
     const root = path.join(tmp, "projects");
     session(root, "-a", "s1", { owner: "uuid-bravo", ts: "2026-11-20T10:00:00Z" });
@@ -123,6 +136,7 @@ describe("listSessions", () => {
 describe("inWorktree", () => {
   it("matches folders under .claude/worktrees only", () => {
     expect(inWorktree({ lastCwd: "/r/app/.claude/worktrees/agent-1" })).toBe(true);
+    expect(inWorktree({ lastCwd: "/r/app/.claude/worktrees/feature-x" })).toBe(false);
     expect(inWorktree({ lastCwd: "/r/app" })).toBe(false);
     expect(inWorktree({ lastCwd: undefined })).toBe(false);
   });

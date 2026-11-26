@@ -222,6 +222,23 @@ describe("resume", () => {
       expect(e.lines.join("")).toContain("warning:");
     });
 
+    it("a background session: prints claude attach and stop with its job id, asks nothing, launches nothing", async () => {
+      session(ID, proj);
+      const dir = path.join(home, "ids", "bravo", "sessions");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "4242.json"), JSON.stringify({ pid: 4242, sessionId: ID, cwd: proj, kind: "bg", jobId: "11111111" }));
+      const spawn = fakeSpawn();
+      const p = prompts();
+      const e = errors();
+      expect(await resume(req({ spawn: spawn as never, prompts: p, isAlive: () => true }), e.stream)).toBe(1);
+      expect(p.confirmResume).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+      const text = e.lines.join("");
+      expect(text).toContain("running in the background");
+      expect(text).toContain("claude attach 11111111");
+      expect(text).toContain("claude stop 11111111");
+    });
+
     it("a dead pid neither warns nor asks", async () => {
       session(ID, proj);
       open(ID);
