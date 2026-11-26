@@ -656,6 +656,7 @@ describe("forgetSession", () => {
       store,
       key,
       stateFile: m.state,
+      device: m.name,
       id: o.id ?? SID,
       dryRun: o.dryRun ?? false,
       nowIso: "2026-11-24T10:00:00.000Z",
@@ -780,7 +781,7 @@ describe("devices", () => {
   const cache = (m: Mac) => JSON.parse(rd(path.join(path.dirname(m.state), "session-devices.json")));
   const strip = (e: { device?: string; lastDevice?: string } | undefined) => ({ device: e?.device, lastDevice: e?.lastDevice });
   const forgetOn = (m: Mac, store: Store) =>
-    forgetSession({ roots: [{ profile: ".claude", dir: m.dir }], store, key, stateFile: m.state, id: SID, dryRun: false, nowIso: "2026-11-24T10:00:00.000Z" });
+    forgetSession({ roots: [{ profile: ".claude", dir: m.dir }], store, key, device: m.name, stateFile: m.state, id: SID, dryRun: false, nowIso: "2026-11-24T10:00:00.000Z" });
 
   it("first upload sets device and lastDevice to the uploader", async () => {
     const store = memoryStore();
@@ -925,5 +926,140 @@ describe("backfillDevices", () => {
     expect(await run(A, store, true)).toEqual({ A: 1, B: 1 });
     expect((await store.get(mname()))!.etag).toBe(before);
     expect(existsSync(path.join(path.dirname(A.state), "session-devices.json"))).toBe(false);
+  });
+});
+
+describe("devices when the manifest write fails", () => {
+  const REL = `.claude/${PROJ}/${SID}.jsonl`;
+  const manifest = async (store: Store): Promise<Record<string, { device?: string; lastDevice?: string }>> => {
+    const got = await store.get(mname());
+    return JSON.parse(new TextDecoder().decode(await decrypt(key, got!.data)));
+  };
+  const strip = (e: { device?: string; lastDevice?: string } | undefined) => ({ device: e?.device, lastDevice: e?.lastDevice });
+
+  /** Runs `before` once, right before the first manifest put. */
+  function onFirstManifestPut(inner: Store, before: () => Promise<void> | void): Store {
+    let fired = false;
+    return {
+      get: (n) => inner.get(n),
+      list: (p) => inner.list(p),
+      async put(name, data, cond) {
+        if (name === mname() && !fired) {
+          fired = true;
+          await before();
+        }
+        return inner.put(name, data, cond);
+      },
+    };
+  }
+
+  it("a first upload whose manifest write lost the race still records its origin", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(B, "bbbb"), "b\n");
+    await sync(B, inner);
+    put(jsonl(A), "l1\n");
+    const store = onFirstManifestPut(inner, async () => {
+      put(jsonl(B, "cccc"), "c\n");
+      await sync(B, inner);
+    });
+    await sync(A, store);
+    expect(strip((await manifest(inner))[REL])).toEqual({ device: "A", lastDevice: "A" });
+  });
+
+  it("a first upload whose manifest write failed records its origin on the next run", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    put(jsonl(A), "l1\n");
+    let fired = false;
+    const flaky: Store = {
+      get: (n) => inner.get(n),
+      list: (p) => inner.list(p),
+      async put(name, data, cond) {
+        if (name === mname() && !fired) {
+          fired = true;
+          throw new Error("network down");
+        }
+        return inner.put(name, data, cond);
+      },
+    };
+    await expect(sync(A, flaky)).rejects.toThrow("network down");
+    await sync(A, inner);
+    expect(strip((await manifest(inner))[REL])).toEqual({ device: "A", lastDevice: "A" });
+  });
+
+  it("an update whose manifest write lost the race records this Mac as lastDevice", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(A), "l1\n");
+    await sync(A, inner);
+    await sync(B, inner);
+    put(jsonl(B), "l1\nl2\n");
+    await sync(B, inner);
+    await sync(A, inner);
+    put(jsonl(A), "l1\nl2\nl3\n");
+    const store = onFirstManifestPut(inner, async () => {
+      put(jsonl(B, "cccc"), "c\n");
+      await sync(B, inner);
+    });
+    await sync(A, store);
+    expect(strip((await manifest(inner))[REL])).toEqual({ device: "A", lastDevice: "A" });
+  });
+
+  it("after a lost race, later writes from other Macs keep the recovered origin", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(B, "bbbb"), "b\n");
+    await sync(B, inner);
+    put(jsonl(A), "l1\n");
+    const store = onFirstManifestPut(inner, async () => {
+      put(jsonl(B, "cccc"), "c\n");
+      await sync(B, inner);
+    });
+    await sync(A, store);
+    put(jsonl(A), "l1\nl2\n");
+    await sync(A, inner);
+    await sync(B, inner);
+    put(jsonl(B), "l1\nl2\nl3\n");
+    await sync(B, inner);
+    expect(strip((await manifest(inner))[REL])).toEqual({ device: "A", lastDevice: "B" });
+  });
+
+  it("a session forgotten before its first sync and then revived gets an origin", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    put(jsonl(A), "l1\n");
+    await forgetSession({ roots: [{ profile: ".claude", dir: A.dir }], store: inner, key, device: "A", stateFile: A.state, id: SID, dryRun: false, nowIso: "2026-11-24T10:00:00.000Z" });
+    expect(strip((await manifest(inner))[REL])).toEqual({ device: "A", lastDevice: "A" });
+    put(jsonl(A), "l2\n");
+    await sync(A, inner);
+    const e = (await manifest(inner))[REL] as { forgotten?: string };
+    expect(e.forgotten).toBeUndefined();
+    expect(strip(e)).toEqual({ device: "A", lastDevice: "A" });
+  });
+
+  it("backfill re-reads the manifest after a lost race and keeps the other writer's entry", async () => {
+    const inner = memoryStore();
+    const A = mac("A");
+    const B = mac("B");
+    put(jsonl(A), "l1\n");
+    await sync(A, inner);
+    const m = await manifest(inner);
+    delete m[REL]!.device;
+    delete m[REL]!.lastDevice;
+    const cur = await inner.get(mname());
+    await inner.put(mname(), await encrypt(key, new TextEncoder().encode(JSON.stringify(m))), { ifMatch: cur!.etag });
+    const store = onFirstManifestPut(inner, async () => {
+      put(jsonl(B, "cccc"), "c\n");
+      await sync(B, inner);
+    });
+    const counts = await backfillDevices({ roots: [{ profile: ".claude", dir: A.dir }], store, key, device: "a", others: "b", stateFile: A.state, dryRun: false });
+    const after = await manifest(inner);
+    expect(counts).toEqual({ a: 1 });
+    expect(strip(after[REL])).toEqual({ device: "a", lastDevice: "a" });
+    expect(strip(after[`.claude/${PROJ}/cccc.jsonl`])).toEqual({ device: "B", lastDevice: "B" });
   });
 });

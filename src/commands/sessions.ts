@@ -354,7 +354,7 @@ async function forgetCommand(
 ): Promise<SessionsResult> {
   const id = req.sessionId ?? "";
   const nowIso = (req.now ?? (() => new Date()))().toISOString();
-  const args = { roots, store, key, stateFile, id, nowIso };
+  const args = { roots, store, key, stateFile, id, nowIso, device: deviceName(req.env) };
   let plan;
   try {
     plan = await forgetSession({ ...args, dryRun: true });

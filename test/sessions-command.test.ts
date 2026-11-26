@@ -841,3 +841,34 @@ describe("forget", () => {
     expect(existsSync(file())).toBe(true);
   });
 });
+
+describe("sync then list", () => {
+  it("maps profile roots and a symlinked ~/.claude/projects to their rel, and another Mac sees the origin", async () => {
+    const gcp = path.join(home, ".claude-gcp");
+    const real = path.join(home, "agent-sync", ".claude", "projects");
+    mkdirSync(real, { recursive: true });
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    symlinkSync(real, path.join(home, ".claude", "projects"));
+    const ident = path.join(home, "id", "p");
+    put(path.join(ident, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-p" } }));
+    symlinkSync(path.join(home, ".claude", "projects"), path.join(ident, "projects"));
+    writeConfig(bucketYaml(), [{ accounts: [{ kind: "profile", configDir: gcp }] }]);
+    writeCreds();
+    const store = memoryStore();
+    expect((await run("init", {}, store)).exitCode).toBe(0);
+    const line = (id: string) => JSON.stringify({ type: "user", timestamp: "2026-11-23T11:00:00.000Z", cwd: home, message: { content: id } }) + "\n";
+    put(path.join(gcp, "projects", "-slug", "aaaaaaaa-1.jsonl"), line("a"));
+    put(path.join(real, "-slug", "bbbbbbbb-2.jsonl"), line("b"));
+    expect((await run("sync", {}, store)).exitCode).toBe(0);
+    const ids = JSON.stringify([{ name: "p", directory: ident }]);
+    const makeRunner = () => fakeRunner({ "identity list --json": { code: 0, stdout: ids, stderr: "" } });
+    const list = async (env: NodeJS.ProcessEnv) =>
+      JSON.parse((await run("list", { json: true, makeRunner, env, now: () => new Date("2026-11-24T00:00:00Z") }, store)).lines[0]!);
+    const here = await list({ BATON_DEVICE: "mac-a" });
+    const by = (data: { sessionId: string }[], id: string) => data.find((d) => d.sessionId.startsWith(id));
+    expect(by(here, "aaaaaaaa")).toMatchObject({ device: "mac-a", lastDevice: "mac-a", local: true });
+    expect(by(here, "bbbbbbbb")).toMatchObject({ device: "mac-a", lastDevice: "mac-a", local: true });
+    const other = await list({ BATON_DEVICE: "mac-b" });
+    expect(by(other, "aaaaaaaa")).toMatchObject({ device: "mac-a", local: false });
+  });
+});

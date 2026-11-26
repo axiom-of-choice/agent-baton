@@ -221,6 +221,8 @@ export async function syncRoots(o: {
   }
   const rootOf = new Map(roots.map((r) => [r.profile, r.dir]));
   const state = loadState(o.stateFile);
+  // What this run wrote, so a retry after a failed manifest write still knows who wrote the object.
+  const putSeen = new Map<string, { sha: string; device?: string }>();
   const results = new Map<string, Action>();
   const record = (a: Action): void => {
     const prev = results.get(a.rel);
@@ -315,7 +317,13 @@ export async function syncRoots(o: {
       };
 
       const adopt = (entry: Entry): void => {
-        if (!inManifest || inManifest.sha256 !== entry.sha256 || inManifest.size !== entry.size) {
+        if (
+          !inManifest ||
+          inManifest.sha256 !== entry.sha256 ||
+          inManifest.size !== entry.size ||
+          inManifest.device !== entry.device ||
+          inManifest.lastDevice !== entry.lastDevice
+        ) {
           next[rel] = entry;
           manifestChanged = true;
         }
@@ -328,8 +336,9 @@ export async function syncRoots(o: {
         const h = sha(data);
         const etag = await store.put(name, await encrypt(key, data), cond);
         newState[rel] = { etag, sha256: h, size: data.length };
-        // Origin is kept, or set on the first upload; a legacy entry stays without one.
-        const device = inManifest ? inManifest.device : o.device;
+        // Origin is kept, or set on the first upload; a legacy entry with content stays without one.
+        const device = inManifest?.device ?? (inManifest && hasRemote ? undefined : o.device);
+        putSeen.set(rel, { sha: h, ...(device === undefined ? {} : { device }) });
         next[rel] = { name, sha256: h, size: data.length, ...(device === undefined ? {} : { device }), lastDevice: o.device };
         manifestChanged = true;
       };
@@ -453,7 +462,17 @@ export async function syncRoots(o: {
         if (!got) return false;
         remoteData = got.data;
         remoteEtag = got.etag;
-        const entry: Entry = { name, sha256: sha(got.data), size: got.data.length, ...carry(inManifest) };
+        const h = sha(got.data);
+        const entry: Entry = { name, sha256: h, size: got.data.length, ...carry(inManifest) };
+        // The object is ours when this run wrote it, or when it equals our file and nothing else knows it.
+        const mine = putSeen.get(rel);
+        if (mine?.sha === h) {
+          entry.lastDevice = o.device;
+          if (mine.device !== undefined) entry.device = mine.device;
+        } else if (!inManifest && L?.sha === h) {
+          entry.device = o.device;
+          entry.lastDevice = o.device;
+        }
         remoteEntry = entry;
         return true;
       };
@@ -551,6 +570,7 @@ export async function forgetSession(o: {
   roots: Root[];
   store: Store;
   key: string;
+  device: string;
   stateFile: string;
   id: string;
   dryRun: boolean;
@@ -585,7 +605,7 @@ export async function forgetSession(o: {
       if (have) entry = { ...have, forgotten: o.nowIso };
       else {
         const data = readFileSync(local.get(rel) as string);
-        entry = { name: objectName(key, rel), sha256: sha(data), size: data.length, forgotten: o.nowIso };
+        entry = { name: objectName(key, rel), sha256: sha(data), size: data.length, forgotten: o.nowIso, device: o.device, lastDevice: o.device };
       }
       next[rel] = entry;
       changed = true;
