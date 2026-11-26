@@ -6,8 +6,7 @@ import { login, type Spawner } from "../src/commands/login.js";
 import { fakeRunner, type RunResult } from "../src/shim/runner.js";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
-const identities = (names: string[], signedOut: string[] = []) =>
-  ok(JSON.stringify(names.map((name) => (signedOut.includes(name) ? { name } : { name, account: { email: "a@b.c" } }))));
+const identities = (names: string[]) => ok(JSON.stringify(names.map((name) => ({ name, account: { email: "a@b.c" } }))));
 
 type Call = { kind: "capture" | "interactive"; cmd: string; args: string[]; env: Record<string, string> };
 
@@ -17,7 +16,8 @@ function fakeSpawner(opts: { signedOut?: string[]; failLogin?: string[] } = {}):
     calls,
     async capture(cmd, args, env) {
       calls.push({ kind: "capture", cmd, args, env });
-      const out = opts.signedOut?.includes(env.CLAUDE_CONFIG_DIR ?? "") ?? false;
+      const key = cmd === "claude" ? (env.CLAUDE_CONFIG_DIR ?? "") : (args[1] ?? "").replace(/^@/, "");
+      const out = opts.signedOut?.includes(key) ?? false;
       return { code: out ? 1 : 0, stdout: "", stderr: "" };
     },
     async interactive(cmd, args, env) {
@@ -60,13 +60,14 @@ describe("login with no argument", () => {
     const spawner = fakeSpawner();
     const out = await login({ configPath: cfg(home), home, makeRunner: () => runner, spawner });
 
-    expect(out.lines).toContain("[ok] identity two exists");
+    expect(out.lines).toContain("[ok] identity two signed in");
     expect(runner.calls.filter((c) => c[1] === "add")).toEqual([
       ["identity", "add", "one"],
       ["identity", "add", "three"],
     ]);
     expect(spawner.calls.map((c) => [c.kind, c.cmd, ...c.args])).toEqual([
       ["interactive", "agent-shim", "run", "@one", "auth", "login"],
+      ["capture", "agent-shim", "run", "@two", "auth", "status"],
       ["interactive", "agent-shim", "run", "@three", "auth", "login"],
     ]);
     expect(out.exitCode).toBe(0);
@@ -182,25 +183,25 @@ describe("login with an account", () => {
 describe("login edge cases", () => {
   it("logs in an identity that exists but is signed out, without identity add", async () => {
     const home = makeHome(["subscription: one", "subscription: two"]);
-    const runner = fakeRunner({ "identity list --json": identities(["one", "two"], ["one"]) });
-    const spawner = fakeSpawner();
+    const runner = fakeRunner({ "identity list --json": identities(["one", "two"]) });
+    const spawner = fakeSpawner({ signedOut: ["one"] });
     const out = await login({ configPath: cfg(home), home, makeRunner: () => runner, spawner });
 
     expect(runner.calls.some((c) => c[1] === "add")).toBe(false);
-    expect(spawner.calls.map((c) => c.args)).toEqual([["run", "@one", "auth", "login"]]);
-    expect(out.lines).toContain("[ok] identity two exists");
+    expect(spawner.calls.filter((c) => c.kind === "interactive").map((c) => c.args)).toEqual([["run", "@one", "auth", "login"]]);
+    expect(out.lines).toContain("[ok] identity two signed in");
     expect(out.exitCode).toBe(0);
   });
 
   it("prints which account is being logged in before each spawn", async () => {
     const home = makeHome(["subscription: one", "profile: ~/.claude-api"]);
     const events: string[] = [];
-    const base = fakeSpawner({ signedOut: [path.join(home, ".claude-api")] });
+    const base = fakeSpawner({ signedOut: ["one", path.join(home, ".claude-api")] });
     const spawner: Spawner = {
       capture: base.capture,
       interactive: (cmd, args, env) => (events.push(`spawn ${cmd}`), base.interactive(cmd, args, env)),
     };
-    const runner = fakeRunner({ "identity list --json": identities(["one"], ["one"]) });
+    const runner = fakeRunner({ "identity list --json": identities(["one"]) });
     await login({ configPath: cfg(home), home, makeRunner: () => runner, spawner, log: (l) => events.push(l) });
 
     expect(events).toEqual([

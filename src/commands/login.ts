@@ -95,7 +95,6 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
 
   const log = req.log ?? ((line: string) => console.error(line));
   let present = new Set<string>();
-  let signedIn = new Set<string>();
   let listError: string | undefined;
   if (selected.some((t) => t.kind === "subscription")) {
     const ids = await listIdentities(runner);
@@ -104,7 +103,6 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
       lines.push(`[error] ${ids.error}`);
     } else {
       present = ids.names;
-      signedIn = ids.signedIn;
     }
   }
 
@@ -116,8 +114,9 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
         continue;
       }
       const exists = present.has(t.name);
-      if (exists && signedIn.has(t.name) && !force) {
-        lines.push(`[ok] identity ${t.name} exists`);
+      // `identity list` reports an account from .claude.json even without a credential, so ask `auth status`.
+      if (exists && !force && (await spawner.capture(bin, ["run", `@${t.name}`, "auth", "status"], {})).code === 0) {
+        lines.push(`[ok] identity ${t.name} signed in`);
         continue;
       }
       if (!exists) {

@@ -83,16 +83,13 @@ async function checkDirs(
   return { lines, files, missing };
 }
 
-export async function listIdentities(runner: Runner): Promise<{ names: Set<string>; signedIn: Set<string> } | { error: string }> {
+export async function listIdentities(runner: Runner): Promise<{ names: Set<string> } | { error: string }> {
   const res = await runner.run(["identity", "list", "--json"]);
   if (res.code !== 0) return { error: `identity list --json: ${res.stderr}` };
   try {
     const data: unknown = JSON.parse(res.stdout);
     if (!Array.isArray(data)) throw new Error("not an array");
-    const list = data as { name: string; account?: unknown }[];
-    // agent-shim omits `account` (or sets null) for an identity that never logged in.
-    const signedIn = list.filter((i) => i.account !== null && typeof i.account === "object").map((i) => i.name);
-    return { names: new Set(list.map((i) => i.name)), signedIn: new Set(signedIn) };
+    return { names: new Set(data.map((i: { name: string }) => i.name)) };
   } catch (e) {
     return { error: `identity list --json: cannot parse output (${String(e)})` };
   }
