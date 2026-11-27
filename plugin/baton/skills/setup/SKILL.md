@@ -81,9 +81,12 @@ Optional fields: `instructions`, `skills` (`all` or a list), `mcp: {file, approv
 ## 5. Accounts
 
 ```sh
+baton account add <name> [--client <name>]   # new subscription: appends it to a client and signs in
 baton login             # every missing identity and every signed-out profile
 baton login <account>   # one subscription name or profile folder, even if already signed in
 ```
+
+`baton account add` edits the client manifest (default: the client that owns the current directory), adds the agent-shim identity and signs it in. It refuses a name already used by another client.
 
 Logging in needs the user at the keyboard (they finish OAuth in the browser). Tell them the command and wait; do not try to log in for them.
 
