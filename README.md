@@ -24,7 +24,7 @@ agent-shim keeps several Claude accounts side by side and switches between them.
 
 Each lane folder gets its own setup: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the lane that owns the current directory.
 
-- Account failover for Claude Code: subscriptions form an agent-shim pool, and agent-shim switches between them when one hits its limit. When every subscription is out, `baton run` asks which account to use. It lists the `profile` accounts with today's and this month's spend against their budget. `--account` skips the question.
+- Account failover for Claude Code: subscriptions form an agent-shim pool, and agent-shim switches between them when one hits its limit. When every subscription is out and a subscription is listed first, `baton run` asks which account to use. It lists the `profile` accounts with today's and this month's spend against their budget. `--account` skips the question.
 - Budget: accounts billed by API (`profile`) can have a daily and monthly USD limit.
 - A SessionStart plugin for Claude Code points at sessions in the folder that stopped on a rate limit.
 - Session sync between Macs, encrypted, through an S3-compatible bucket (Cloudflare R2) or Syncthing.
@@ -157,12 +157,12 @@ A common setup is one Claude config folder per account, with an alias for each, 
 
 baton gives you two ways to bring such a folder into a lane. You can mix them in one lane.
 
-- Keep the folder as a `profile` account: `- profile: ~/.claude-alpha`, with an optional `budget`. baton runs `claude` with `CLAUDE_CONFIG_DIR` set to that folder, the same as the alias does. The folder is used as it is. A lane with only `profile` accounts is valid. `baton run` starts the first account directly and does not fail over to the others; pick another with `--account <n>`. It asks only when the first account is a `profile` that is over its budget, and then it lists the `profile` accounts, with no pool to wait for. The lane's `skills` list is applied through agent-shim, so a `profile` account uses the skills in its own folder. The lane's MCP servers and instructions reach it through files in the lane folder.
+- Keep the folder as a `profile` account: `- profile: ~/.claude-alpha`, with an optional `budget`. baton runs `claude` with `CLAUDE_CONFIG_DIR` set to that folder, the same as the alias does. The folder is used as it is. A lane with only `profile` accounts is valid. `baton run` starts the first account directly and does not fail over to the others; pick another with `--account <n>`. It asks only when the first account is a `profile` that is over its budget, and then it lists the `profile` accounts, with no pool to wait for. The lane's `skills` list is applied through agent-shim, so it does not reach a `profile` account. The lane's MCP servers and instructions reach it through files in the lane folder.
 - Move the account to a `subscription`: `baton login` creates an agent-shim identity and you sign in again. It joins the pool and agent-shim switches accounts when one hits its limit. To bring the old history along, run `baton import-sessions --from ~/.claude-alpha`. It copies the transcripts of the lane's folders from `~/.claude-alpha/projects` into the `projects` folder of the lane's first account. It never changes `~/.claude-alpha`, never overwrites a file that already exists (a different one is reported as `[conflict]`), and does not copy memory notes: it prints a `claude-share-memory` command for them. Add `--dry-run` to see what it would copy.
 
 The order of `accounts` matters. When a `subscription` is first, `baton run` uses the pool, and the `profile` accounts are offered when the pool is out. When a `profile` is first, it is used directly and the pool is not checked.
 
-Your aliases keep working. `baton sync` writes the generated `CLAUDE.md` and `.mcp.json` links in the lane folders, files in baton's state folder, and agent-shim's configuration. It writes nothing inside `~/.claude-alpha` or any other `profile` folder. A Claude Code session started by an alias in a lane folder reads those two links. If you turn on session sync, `baton sessions sync` and `baton sessions syncthing-setup` also read and write the `projects` folder of each `profile` account.
+Your aliases keep working. `baton sync` writes the generated `CLAUDE.md` and `.mcp.json` links in the lane folders, files in baton's state folder, and agent-shim's configuration. It writes nothing inside `~/.claude-alpha` or any other `profile` folder. A Claude Code session started by an alias in a lane folder sees those two links, so it lists the lane's MCP servers, but it asks you to approve them. The `approve` setting in the manifest only reaches sessions started with `baton run`. If you turn on session sync, `baton sessions sync` and `baton sessions syncthing-setup` also read and write the `projects` folder of each `profile` account.
 
 ## Configure
 
@@ -204,7 +204,7 @@ skills: all                  # or a list of skill names
 mcp:
   file: mcp/alpha.json
   approve: all               # or a list of server names
-accounts:                    # subscriptions form an agent-shim pool; profiles are offered when it is exhausted
+accounts:                    # subscriptions form an agent-shim pool; profiles are offered when it is exhausted, if a subscription is first
   - subscription: alpha-main
   - subscription: alpha-second
   - profile: ~/.claude-api   # separate Claude config dir, e.g. API or Vertex billing
@@ -288,7 +288,7 @@ R2_SECRET_ACCESS_KEY=...
 - `run "baton sync" first`: `baton run` found no lane manifests. Run `baton sync`.
 - `no lane for <path>`: the current folder is not under any lane's `dirs`.
 - The SessionStart hook does nothing in Claude Code: the plugin runs `baton handoff read`, so `baton` must be on the `PATH` of the shell that started Claude Code. Check with `which baton` in that shell.
-- `baton run` asks which account to use: every subscription in the pool is out of quota. The first line is agent-shim's own message, or `pool <name> has no member with quota`. The list shows each `profile` account with today's and this month's spend against its budget, and `wait for pool <name>`. Without a terminal it prints `no terminal to ask; pass --account <n>`.
+- `baton run` asks which account to use: every subscription in the pool is out of quota and a subscription is listed first. The first line is agent-shim's own message, or `pool <name> has no member with quota`. The list shows each `profile` account with today's and this month's spend against its budget, and `wait for pool <name>`. Without a terminal it prints `no terminal to ask; pass --account <n>`.
 
 ## Contributing
 
