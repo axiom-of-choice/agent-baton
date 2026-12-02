@@ -1,7 +1,7 @@
 {
   "name": "agent-laneswap",
   "version": "0.1.0",
-  "description": "Pass the baton to the next agent: when one Claude account hits its usage limit, your Claude Code session moves on to the next. Per-folder accounts, MCP servers and skills.",
+  "description": "Per-folder Claude Code accounts that pass the session to the next account at its usage limit, warn before it, and hand work to Codex or opencode. Built on agent-shim.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,7 @@
   "keywords": [
     "claude-code",
     "opencode",
+    "codex",
     "agent-shim",
     "cli",
     "profiles"

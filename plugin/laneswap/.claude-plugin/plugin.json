@@ -1,1 +1,1 @@
-{"name":"laneswap","version":"0.1.0","author":{"name":"axiom-of-choice"},"description":"Handoff notes when a Claude session hits a usage limit, and a skill to install and configure laneswap"}
+{"name":"laneswap","version":"0.1.0","author":{"name":"axiom-of-choice"},"description":"Usage warnings before a Claude account's limit, handoff notes when a session stops, and a skill to install and configure laneswap"}
