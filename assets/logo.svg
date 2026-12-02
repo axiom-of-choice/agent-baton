@@ -1,33 +1,37 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
-  <title id="t">agent-baton: one terminal-headed agent passes a baton to another</title>
+  <title id="t">agent-baton: one runner passes a baton to the next</title>
   <style>
     .ink { fill: #1f2328; }
+    .fresh { fill: #1a7f37; }
     .torso { stroke: #1f2328; stroke-width: 28; stroke-linecap: round; fill: none; }
     .limb { stroke: #1f2328; stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .hand { stroke: #1f2328; stroke-width: 6; fill: none; }
     .face { stroke: #ffffff; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; fill: none; }
-    .stick { stroke: #1a7f37; stroke-width: 18; stroke-linecap: round; fill: none; }
-    .move { stroke: #1a7f37; stroke-width: 6; stroke-linecap: round; fill: none; }
+    .stick { stroke: #1a7f37; stroke-width: 14; stroke-linecap: round; fill: none; }
+    .move { stroke: #1f2328; stroke-width: 6; stroke-linecap: round; fill: none; opacity: 0.7; }
     @media (prefers-color-scheme: dark) {
       .ink { fill: #e6edf3; }
-      .torso, .limb { stroke: #e6edf3; }
+      .fresh { fill: #3fb950; }
+      .torso, .limb, .hand, .move { stroke: #e6edf3; }
       .face { stroke: #0d1117; }
-      .stick, .move { stroke: #3fb950; }
+      .stick { stroke: #3fb950; }
     }
   </style>
 
-  <!-- left agent -->
-  <rect class="ink" x="8" y="40" width="68" height="68" rx="16"/>
-  <path class="face" d="M26 60L40 74L26 88M46 91H62"/>
-  <path class="torso" d="M44 134L38 172"/>
-  <path class="limb" d="M38 176L20 226M38 176L60 226M46 140L102 150"/>
+  <!-- rear runner: holds the baton out in front -->
+  <path class="move" d="M4 126H22M2 146H20M6 166H24"/>
+  <rect class="ink" x="20" y="52" width="60" height="60" rx="14"/>
+  <path class="face" d="M35 68L47 80L35 92M53 94H67"/>
+  <path class="torso" d="M62 134L46 176"/>
+  <path class="limb" d="M46 178L72 200L60 228M46 178L26 198L10 222M58 140L106 146"/>
 
-  <!-- right agent -->
-  <rect class="ink" x="180" y="40" width="68" height="68" rx="16"/>
-  <path class="face" d="M198 60L212 74L198 88M218 91H234"/>
-  <path class="torso" d="M212 134L218 172"/>
-  <path class="limb" d="M218 176L236 226M218 176L196 226M210 140L154 150"/>
+  <!-- baton, held by the rear runner only -->
+  <path class="stick" d="M102 146L142 138"/>
 
-  <!-- baton and motion -->
-  <path class="stick" d="M88 164L168 136"/>
-  <path class="move" d="M104 112H152M118 192H138"/>
+  <!-- front runner: fresh, reaches back with an open hand -->
+  <rect class="fresh" x="184" y="52" width="60" height="60" rx="14"/>
+  <path class="face" d="M199 68L211 80L199 92M217 94H231"/>
+  <path class="torso" d="M218 134L202 176"/>
+  <path class="limb" d="M202 178L228 200L216 228M202 178L182 198L166 222M212 140L168 140"/>
+  <circle class="hand" cx="160" cy="139" r="9"/>
 </svg>
