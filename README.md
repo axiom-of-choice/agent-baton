@@ -316,6 +316,9 @@ Usage
 - Every write is conditional, so two Macs cannot overwrite each other.
 - It never deletes. `sessions forget` marks the session forgotten in the bucket and moves local files to `<stateDir>/forgotten`.
 - Every Mac must run a laneswap version with device tracking: older versions rebuild manifest entries and drop `device` and `lastDevice`.
+- When it runs, bucket mode: the plugin's SessionStart hook starts `laneswap sessions sync --quiet --timestamp` in the background each time a Claude Code session starts. Its output goes to `<stateDir>/sessions-sync.log`. In Syncthing mode the hook does nothing; Syncthing moves the files itself.
+- There is no periodic sync, and nothing runs when a session ends. The last turns of a session reach the bucket at the next session start on that Mac, or when you run `laneswap sessions sync`. Run it before you switch Macs. Periodic sync is an open gap: [issue 21](https://github.com/axiom-of-choice/agent-laneswap/issues/21).
+- Do not continue the same session on two Macs at the same time: it makes two branches of one transcript. Sync keeps both and never overwrites; `laneswap sessions switch <session-id>` shows them and picks the one Claude continues. Keep one session open on one Mac at a time.
 - If two Macs extend the same transcript, the branches are merged. `sessions switch` shows them and picks the one Claude continues.
 
 ## Secrets
