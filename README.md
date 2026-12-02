@@ -16,17 +16,18 @@ To report a problem, [open an issue](https://github.com/axiom-of-choice/agent-la
 
 ## Supported agents
 
-| Agent | Per-lane config (MCP, skills, instructions) | Account pool and failover | Budget | Handoff note | Session sync and resume |
-|---|---|---|---|---|---|
-| Claude Code | yes | yes | yes | yes | yes |
-| opencode | yes (`agents: [claude, opencode]`, `laneswap run --agent opencode`) | no | no | pickup only (`laneswap pickup --to opencode`) | no |
-| Codex | yes (`agents: [claude, codex]`, `laneswap run --agent codex`) | no | no | pickup only (`laneswap pickup --to codex`) | no |
+| Agent | Per-lane config (MCP, skills, instructions) | Account pool and failover | Budget | Handoff note | Session sync and resume | Usage (`laneswap usage`) |
+|---|---|---|---|---|---|---|
+| Claude Code | yes | yes | yes | yes | yes | yes, plus a warning before the limit |
+| opencode | yes (`agents: [claude, opencode]`, `laneswap run --agent opencode`) | no | no | pickup only (`laneswap pickup --to opencode`) | no | no |
+| Codex | yes (`agents: [claude, codex]`, `laneswap run --agent codex`) | no | no | pickup only (`laneswap pickup --to codex`) | no | yes, no warning |
 
 ## Current limits
 
 - Tested only on macOS.
 - Failover is between Claude accounts only.
 - A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude, opencode or codex on it, but the conversation itself does not move. Codex has its own login per lane and no pool: laneswap does not move a Codex session to another account.
+- opencode lanes share one opencode login: laneswap only points `OPENCODE_CONFIG` at the lane's config, so the lane's accounts do not apply to opencode, and `laneswap usage` has no opencode row. Both are open gaps; contributions welcome.
 - `profile` accounts do not join the pool and do not get the lane's `skills`.
 - A session started by an alias in a lane folder asks you to approve the lane's MCP servers; the `approve` setting only reaches `laneswap run`.
 - agent-shim switches accounts when one hits its limit. laneswap only reads the usage agent-shim has stored (`laneswap usage`) and warns before the limit; it does not call Anthropic itself.
