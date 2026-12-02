@@ -22,15 +22,15 @@ async function show(cwd: string, ...extra: string[]): Promise<void> {
   await buildProgram({
     cwd,
     home: root,
-    env: { BATON_CONFIG: join(root, "config.yaml") },
+    env: { LANESWAP_CONFIG: join(root, "config.yaml") },
     stdin: async () => "",
-  }).parseAsync(["node", "baton", "handoff", "show", ...extra]);
+  }).parseAsync(["node", "laneswap", "handoff", "show", ...extra]);
 }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
-  root = realpathSync(mkdtempSync(join(tmpdir(), "baton-show-")));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "laneswap-show-")));
   proj = join(root, "proj");
   cfgA = join(root, "cfgA");
   state = join(root, "state");
@@ -62,7 +62,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe("baton handoff show", () => {
+describe("laneswap handoff show", () => {
   it("prints the stopped session for the current folder", async () => {
     await show(proj);
 

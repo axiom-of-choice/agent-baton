@@ -6,7 +6,7 @@ const base: ResolvedLane = {
   lane: "acme",
   dirs: ["/h/acme"],
   accounts: [],
-  pool: "baton-acme",
+  pool: "laneswap-acme",
   agents: ["claude", "opencode"],
   opencodeConfig: "/s/acme/opencode.json",
 };
@@ -18,7 +18,7 @@ describe("buildLaunch", () => {
   it("claude + subscription goes through the pool", () => {
     expect(buildLaunch({ ...common, lane: base, agent: "claude", account: sub })).toEqual({
       cmd: "/bin/agent-shim",
-      args: ["run", "@pool:baton-acme", "--no-pause", "-p", "hi"],
+      args: ["run", "@pool:laneswap-acme", "--no-pause", "-p", "hi"],
       env: {},
     });
   });
@@ -37,7 +37,7 @@ describe("buildLaunch", () => {
 
   it("waitForPool adds --wait right after --no-pause, only for a subscription", () => {
     expect(buildLaunch({ ...common, lane: base, agent: "claude", account: sub, waitForPool: true }).args).toEqual([
-      "run", "@pool:baton-acme", "--no-pause", "--wait", "-p", "hi",
+      "run", "@pool:laneswap-acme", "--no-pause", "--wait", "-p", "hi",
     ]);
     expect(buildLaunch({ ...common, lane: base, agent: "claude", account: prof, waitForPool: true }).args).toEqual([
       "-p", "hi",
@@ -56,7 +56,7 @@ describe("buildLaunch", () => {
     const lane = { ...base, mcpApprove: "all" as const };
     const json = '{"enableAllProjectMcpServers":true}';
     expect(buildLaunch({ ...common, lane, agent: "claude", account: sub }).args).toEqual([
-      "run", "@pool:baton-acme", "--no-pause", "--settings", json, "-p", "hi",
+      "run", "@pool:laneswap-acme", "--no-pause", "--settings", json, "-p", "hi",
     ]);
     expect(buildLaunch({ ...common, lane, agent: "claude", account: prof }).args).toEqual([
       "--settings", json, "-p", "hi",

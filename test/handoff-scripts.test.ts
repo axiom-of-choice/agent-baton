@@ -22,7 +22,7 @@ let out: string;
 let err: string;
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "baton-hooks-"));
+  tmp = mkdtempSync(join(tmpdir(), "laneswap-hooks-"));
   out = "";
   err = "";
   vi.spyOn(process.stdout, "write").mockImplementation((s) => ((out += String(s)), true));
@@ -35,7 +35,7 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-async function baton(
+async function laneswap(
   sub: "read",
   input: string,
   env: Record<string, string> = {},
@@ -46,10 +46,10 @@ async function baton(
   await buildProgram({
     cwd: tmp,
     home: tmp,
-    env: { BATON_STATE_DIR: tmp, BATON_CONFIG: join(tmp, "config.yaml"), ...env },
+    env: { LANESWAP_STATE_DIR: tmp, LANESWAP_CONFIG: join(tmp, "config.yaml"), ...env },
     stdin: async () => input,
     makeRunner,
-  }).parseAsync(["node", "baton", "handoff", sub]);
+  }).parseAsync(["node", "laneswap", "handoff", sub]);
 }
 
 describe("renderStopped", () => {
@@ -63,7 +63,7 @@ describe("renderStopped", () => {
       { sessionId: "b", transcriptPath: "/c2/projects/p/b.jsonl", configDir: "/c2", at: "2026-11-23T15:00:00.000Z", lastMessage: "m2" },
     ]);
     expect(text).toBe(
-      "baton handoff: 2 earlier session(s) in this folder stopped on a usage limit.\n" +
+      "laneswap handoff: 2 earlier session(s) in this folder stopped on a usage limit.\n" +
         "- 2026-11-23T16:52:28.261Z on /c1: m1\n" +
         "  transcript: /c1/projects/p/a.jsonl\n" +
         "- 2026-11-23T15:00:00.000Z on /c2: m2\n" +
@@ -73,7 +73,7 @@ describe("renderStopped", () => {
   });
 });
 
-describe("baton handoff read", () => {
+describe("laneswap handoff read", () => {
   let root: string;
   let proj: string;
   let cfgA: string;
@@ -116,10 +116,10 @@ describe("baton handoff read", () => {
     writeLanes([{ kind: "profile", configDir: cfgA }]);
     const file = transcript(cfgA, "stopped", stoppedFx);
 
-    await baton("read", payload(proj));
+    await laneswap("read", payload(proj));
 
     expect(out).toBe(
-      `baton handoff: 1 earlier session(s) in this folder stopped on a usage limit.\n` +
+      `laneswap handoff: 1 earlier session(s) in this folder stopped on a usage limit.\n` +
         `- ${STOPPED_AT} on ${cfgA}: ${STOPPED_MSG}\n` +
         `  transcript: ${file}\n` +
         "Read a transcript if you need its context before continuing.\n",
@@ -139,7 +139,7 @@ describe("baton handoff read", () => {
       },
     });
 
-    await baton("read", payload(proj), {}, () => runner);
+    await laneswap("read", payload(proj), {}, () => runner);
 
     expect(runner.calls).toEqual([["identity", "list", "--json"]]);
     expect(out).toContain(`on ${identDir}: ${STOPPED_MSG}`);
@@ -153,7 +153,7 @@ describe("baton handoff read", () => {
     transcript(cfgA, "stopped", stoppedFx);
     const runner = fakeRunner({ "identity list --json": { code: 1, stdout: "", stderr: "boom" } });
 
-    await baton("read", payload(proj), {}, () => runner);
+    await laneswap("read", payload(proj), {}, () => runner);
 
     expect(out).toContain(`on ${cfgA}: ${STOPPED_MSG}`);
     expect(err).toContain("subscription transcripts skipped");
@@ -167,7 +167,7 @@ describe("baton handoff read", () => {
     transcript(cfgA, "stopped", stoppedFx);
     transcript(cfgB, "other", stoppedFx);
 
-    await baton("read", payload(proj));
+    await laneswap("read", payload(proj));
 
     expect(out).toContain("2 earlier session(s)");
     expect(out.match(/- /g)).toHaveLength(2);
@@ -177,7 +177,7 @@ describe("baton handoff read", () => {
     writeLanes([{ kind: "profile", configDir: cfgA }]);
     transcript(cfgA, SELF_ID, stoppedFx);
 
-    await baton("read", payload(proj, SELF_ID));
+    await laneswap("read", payload(proj, SELF_ID));
 
     expect(out).toBe("");
   });
@@ -186,7 +186,7 @@ describe("baton handoff read", () => {
     writeLanes([{ kind: "profile", configDir: cfgA }]);
     transcript(cfgA, "two-turns", twoTurnsFx);
 
-    await baton("read", payload(proj));
+    await laneswap("read", payload(proj));
 
     expect(out).toBe("");
   });
@@ -194,7 +194,7 @@ describe("baton handoff read", () => {
   it("prints nothing without lanes.json", async () => {
     transcript(cfgA, "stopped", stoppedFx);
 
-    await baton("read", payload(proj));
+    await laneswap("read", payload(proj));
 
     expect(out).toBe("");
     expect(err).toBe("");
@@ -204,7 +204,7 @@ describe("baton handoff read", () => {
     writeLanes([{ kind: "profile", configDir: cfgA }]);
     transcript(cfgA, "stopped", stoppedFx);
 
-    await baton("read", payload(join(root, "other")));
+    await laneswap("read", payload(join(root, "other")));
 
     expect(out).toBe("");
   });
@@ -214,17 +214,17 @@ describe("baton handoff read", () => {
     writeLanes([{ kind: "profile", configDir: cfgA }]);
     transcript(cfgA, "stopped", stoppedFx);
 
-    await baton("read", payload(proj));
+    await laneswap("read", payload(proj));
 
     expect(out).toBe("");
     expect(err).toBe("");
   });
 
   it("reports bad input on stderr and prints nothing", async () => {
-    await baton("read", "not json");
+    await laneswap("read", "not json");
 
     expect(out).toBe("");
-    expect(err).toContain("baton handoff read");
+    expect(err).toContain("laneswap handoff read");
   });
 
   describe("background session sync", () => {
@@ -234,7 +234,7 @@ describe("baton handoff read", () => {
         ? ""
         : `sessions:\n  mode: ${mode}\n` +
           (mode === "bucket"
-            ? `  bucket:\n    endpoint: https://example.invalid\n    name: baton-sessions\n`
+            ? `  bucket:\n    endpoint: https://example.invalid\n    name: laneswap-sessions\n`
             : ""));
 
     type Spawned = { command: string; args: string[]; options: SpawnOptions; unref: ReturnType<typeof vi.fn> };
@@ -257,7 +257,7 @@ describe("baton handoff read", () => {
         makeRunner: () => fakeRunner({}),
         spawn: fakeSpawn,
         execPath: "/usr/local/bin/node",
-        argv1: "/opt/baton/dist/cli.js",
+        argv1: "/opt/laneswap/dist/cli.js",
         ...over,
       };
     }
@@ -276,7 +276,7 @@ describe("baton handoff read", () => {
       expect(spawned).toHaveLength(1);
       const [call] = spawned;
       expect(call.command).toBe("/usr/local/bin/node");
-      expect(call.args).toEqual(["/opt/baton/dist/cli.js", "sessions", "sync", "--quiet", "--timestamp"]);
+      expect(call.args).toEqual(["/opt/laneswap/dist/cli.js", "sessions", "sync", "--quiet", "--timestamp"]);
       expect(call.options.detached).toBe(true);
       const stdio = call.options.stdio as unknown[];
       expect(stdio[0]).toBe("ignore");
@@ -334,12 +334,12 @@ describe("baton handoff read", () => {
       );
 
       expect(out).toBe(
-        `baton handoff: 1 earlier session(s) in this folder stopped on a usage limit.\n` +
+        `laneswap handoff: 1 earlier session(s) in this folder stopped on a usage limit.\n` +
           `- ${STOPPED_AT} on ${cfgA}: ${STOPPED_MSG}\n` +
           `  transcript: ${file}\n` +
           "Read a transcript if you need its context before continuing.\n",
       );
-      expect(err).toBe("baton handoff read: sessions sync not started: EPERM\n");
+      expect(err).toBe("laneswap handoff read: sessions sync not started: EPERM\n");
     });
 
     it("keeps the output unchanged when the config is invalid", async () => {

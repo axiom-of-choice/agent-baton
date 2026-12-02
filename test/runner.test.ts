@@ -29,7 +29,7 @@ describe("realRunner", () => {
   });
 
   it("reports a missing binary as a failed run instead of throwing", async () => {
-    const res = await realRunner("/nonexistent/baton-bin").run([]);
+    const res = await realRunner("/nonexistent/laneswap-bin").run([]);
     expect(res.code).toBe(127);
   });
 });

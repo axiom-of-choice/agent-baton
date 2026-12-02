@@ -13,11 +13,11 @@ npm run typecheck
 
 ## Layout of `src/`
 
-- `cli.ts`: the `baton` command and its options.
+- `cli.ts`: the `laneswap` command and its options.
 - `commands/`: one file per command group (`sync` and `check`, `login`, `account`, `run` and `which`, `resume`, `sessions`, `import-sessions`, `instructions`), plus config and manifest loading in `lanes.ts`.
 - `manifest/`: the config and lane manifest schemas (zod) and their loading.
 - `compile/`: turns manifests into a plan of file operations and agent-shim operations, and validates it.
-- `apply/`: writes the plan's files; it never overwrites a file baton did not generate.
+- `apply/`: writes the plan's files; it never overwrites a file laneswap did not generate.
 - `shim/`: runs agent-shim (`runner.ts`) and brings its identities, profiles, rules and pools to the plan (`sync.ts`).
 - `launch/`: finds the lane that owns a folder, chooses the account, builds the command `run` executes.
 - `budget/`: reads a profile's transcripts to add up today's and this month's spend.
@@ -40,10 +40,10 @@ npm run build && npm link
 T=$(mktemp -d)
 export AGENT_SHIM_HOME=$T/shim AGENT_SHIM_CLAUDE_HOME=$T/claude
 unset CLAUDE_CONFIG_DIR
-export BATON_CONFIG=$T/config.yaml     # or pass --config <path> to each command
+export LANESWAP_CONFIG=$T/config.yaml     # or pass --config <path> to each command
 ```
 
-Write `$T/config.yaml` and a lane manifest as in the README Quickstart, with absolute paths under `$T`, then run `baton check`. Do not run `baton login` in this setup; it opens the browser.
+Write `$T/config.yaml` and a lane manifest as in the README Quickstart, with absolute paths under `$T`, then run `laneswap check`. Do not run `laneswap login` in this setup; it opens the browser.
 
 To install from a clone, run `npm install && npm run build && npm link`, then install the plugin as in the README.
 
@@ -51,18 +51,18 @@ To install from a clone, run `npm install && npm run build && npm link`, then in
 
 ```sh
 claude plugin validate .
-claude plugin validate plugin/baton
+claude plugin validate plugin/laneswap
 ```
 
 ## Pull requests
 
 - Write code, comments, messages and docs in English.
-- Commit messages are in the imperative, like the history (`git log --format=%s`): "Add baton login to add identities and sign in to accounts".
+- Commit messages are in the imperative, like the history (`git log --format=%s`): "Add laneswap login to add identities and sign in to accounts".
 - Run `npm test && npm run typecheck` before opening a PR.
 
 ## Release
 
-1. Set the new version in `package.json`, `plugin/baton/.claude-plugin/plugin.json` and `src/version.ts`.
+1. Set the new version in `package.json`, `plugin/laneswap/.claude-plugin/plugin.json` and `src/version.ts`.
 2. `npm run build && npm test`, then `npm pack --dry-run`.
 3. Tag `vX.Y.Z` and push the tag.
 4. `npm publish --access public`.

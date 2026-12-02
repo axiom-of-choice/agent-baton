@@ -1,15 +1,15 @@
 {
-  "name": "agent-baton",
+  "name": "agent-laneswap",
   "version": "0.1.0",
   "description": "Pass the baton to the next agent: when one Claude account hits its usage limit, your Claude Code session moves on to the next. Per-folder accounts, MCP servers and skills.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/axiom-of-choice/agent-baton.git"
+    "url": "git+https://github.com/axiom-of-choice/agent-laneswap.git"
   },
-  "homepage": "https://github.com/axiom-of-choice/agent-baton#readme",
+  "homepage": "https://github.com/axiom-of-choice/agent-laneswap#readme",
   "bugs": {
-    "url": "https://github.com/axiom-of-choice/agent-baton/issues"
+    "url": "https://github.com/axiom-of-choice/agent-laneswap/issues"
   },
   "keywords": [
     "claude-code",
@@ -20,7 +20,7 @@
   ],
   "type": "module",
   "bin": {
-    "baton": "dist/cli.js"
+    "laneswap": "dist/cli.js"
   },
   "files": [
     "dist",

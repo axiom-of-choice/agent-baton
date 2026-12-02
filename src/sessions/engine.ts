@@ -87,7 +87,7 @@ export function throughSymlink(dir: string, rel: string): string | undefined {
 
 function writeAtomic(abs: string, data: Uint8Array, mode = 0o600): void {
   mkdirSync(path.dirname(abs), { recursive: true });
-  const tmp = `${abs}.baton-tmp-${process.pid}`;
+  const tmp = `${abs}.laneswap-tmp-${process.pid}`;
   writeFileSync(tmp, data, { mode });
   chmodSync(tmp, mode);
   renameSync(tmp, abs);

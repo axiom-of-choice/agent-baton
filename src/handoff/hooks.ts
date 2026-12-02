@@ -74,7 +74,7 @@ export async function stoppedForFolder(
         if (dir) configDirs.push(dir);
       }
     } catch (err) {
-      io.stderr(`baton handoff: subscription transcripts skipped: ${msg(err)}\n`);
+      io.stderr(`laneswap handoff: subscription transcripts skipped: ${msg(err)}\n`);
     }
   }
 
@@ -86,13 +86,13 @@ export async function stoppedForFolder(
   });
 }
 
-// Detached `baton sessions sync` in bucket mode, output appended to sessions-sync.log. Never waits.
+// Detached `laneswap sessions sync` in bucket mode, output appended to sessions-sync.log. Never waits.
 export function startBackgroundSessionSync(io: HookIo): void {
   try {
     const loaded = loadLanes(io.configPath, io.home);
     if (!loaded.ok) {
       if (loaded.kind !== "config-missing" && loaded.kind !== "lanes-missing") {
-        io.stderr(`baton handoff read: sessions sync not started: ${loaded.detail}\n`);
+        io.stderr(`laneswap handoff read: sessions sync not started: ${loaded.detail}\n`);
       }
       return;
     }
@@ -113,7 +113,7 @@ export function startBackgroundSessionSync(io: HookIo): void {
       closeSync(fd);
     }
   } catch (err) {
-    io.stderr(`baton handoff read: sessions sync not started: ${msg(err)}\n`);
+    io.stderr(`laneswap handoff read: sessions sync not started: ${msg(err)}\n`);
   }
 }
 
@@ -191,7 +191,7 @@ export async function handoffRead(io: HookIo): Promise<void> {
     const text = renderStopped(await stoppedForFolder(io, payload.cwd, payload.session_id));
     if (text) io.stdout(`${text}\n`);
   } catch (err) {
-    io.stderr(`baton handoff read: ${msg(err)}\n`);
+    io.stderr(`laneswap handoff read: ${msg(err)}\n`);
   }
   startBackgroundSessionSync(io);
 }

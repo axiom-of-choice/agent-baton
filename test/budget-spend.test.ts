@@ -12,7 +12,7 @@ const now = new Date(2026, 10, 15, 10).getTime();
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "baton-spend-"));
+  dir = mkdtempSync(join(tmpdir(), "laneswap-spend-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

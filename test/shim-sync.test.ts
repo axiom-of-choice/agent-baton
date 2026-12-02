@@ -121,7 +121,7 @@ describe("syncShim", () => {
 
 describe("syncShim symlinked rule paths", () => {
   it("a rule listed under the real path matches an op using the symlink path", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "baton-shim-")));
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "laneswap-shim-")));
     try {
       const realDir = path.join(root, "real");
       const link = path.join(root, "link");

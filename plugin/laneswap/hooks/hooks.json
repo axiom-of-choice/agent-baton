@@ -1,0 +1,3 @@
+{"hooks":{
+  "SessionStart":[{"hooks":[{"type":"command","command":"laneswap handoff read","timeout":10}]}]
+}}

@@ -29,7 +29,7 @@ function req(extra: Partial<Parameters<typeof importSessions>[0]> = {}) {
 }
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "baton-import-")));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "laneswap-import-")));
   proj = join(root, "alpha");
   oldCfg = join(root, "old");
   newCfg = join(root, "new");

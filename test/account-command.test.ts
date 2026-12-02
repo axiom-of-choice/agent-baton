@@ -22,7 +22,7 @@ const noopSpawner: Spawner = {
 const homes: string[] = [];
 
 function makeHome(accounts: string[], extraConfig = ""): string {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-account-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-account-"));
   homes.push(home);
   fs.mkdirSync(path.join(home, "src", "lanes"), { recursive: true });
   fs.mkdirSync(path.join(home, "src", "skills"), { recursive: true });
@@ -62,7 +62,7 @@ describe("account add", () => {
     expect(fs.readFileSync(manifest(home), "utf8")).toContain("  - subscription: one\n  - subscription: two\n");
     expect(out.lines).toContain("[added] subscription two to lane alpha");
     expect(out.lines).toContain("[logged in] two");
-    expect(out.lines).toContain('run "baton sync" to apply');
+    expect(out.lines).toContain('run "laneswap sync" to apply');
     expect(out.exitCode).toBe(0);
   });
 

@@ -17,7 +17,7 @@ const CWD = "/T/a.b";
 
 let tmp: string;
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "baton-transcripts-"));
+  tmp = mkdtempSync(join(tmpdir(), "laneswap-transcripts-"));
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 

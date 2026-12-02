@@ -70,7 +70,7 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
       case "config-invalid":
         return fail([`[invalid] ${loaded.path}: ${loaded.detail}`], 2);
       case "lanes-missing":
-        return fail(['run "baton sync" first'], 1);
+        return fail(['run "laneswap sync" first'], 1);
       case "lanes-unreadable":
         return fail([`cannot read ${loaded.path}: ${loaded.detail}`], 1);
       default:
@@ -184,7 +184,7 @@ export async function run(req: LaunchRequest, spawnFn: SpawnFn = nodeSpawn, stde
   }
   if (p.note) stderr.write(`note: ${p.note}\n`);
 
-  // Claude does not record which account resumed a session, so baton keeps its own log.
+  // Claude does not record which account resumed a session, so laneswap keeps its own log.
   const resumed = resumeId(req.passthrough);
   // Printed so a resume that opens the wrong transcript can be traced to its folder and command.
   if (resumed) stderr.write(`cwd: ${req.cwd}\ncommand: ${describeCommand(p.launch)}\n`);

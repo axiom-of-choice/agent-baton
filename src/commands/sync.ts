@@ -26,8 +26,17 @@ export type RunOptions = {
 
 export type RunOutcome = { lines: string[]; exitCode: number };
 
+export class ConfigMigrationError extends Error {}
+
 export function resolveConfigPath(flag: string | undefined, env: NodeJS.ProcessEnv, home: string): string {
-  return flag ?? env.BATON_CONFIG ?? path.join(home, ".config", "baton", "config.yaml");
+  if (flag) return flag;
+  if (env.LANESWAP_CONFIG) return env.LANESWAP_CONFIG;
+  if (env.BATON_CONFIG) throw new ConfigMigrationError("BATON_CONFIG is set: rename BATON_CONFIG to LANESWAP_CONFIG");
+  const file = path.join(home, ".config", "laneswap", "config.yaml");
+  if (!fs.existsSync(file) && fs.existsSync(path.join(home, ".config", "baton", "config.yaml"))) {
+    throw new ConfigMigrationError("found ~/.config/baton/config.yaml: move ~/.config/baton to ~/.config/laneswap");
+  }
+  return file;
 }
 
 // Drops the shim ops of every lane whose subscription identity is absent, so no pool is created with a missing identity.
@@ -139,7 +148,7 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
       const dropped = dropMissingIdentities(plan, ids.names);
       missing = dropped.missing;
       for (const i of missing) {
-        lines.push(`[missing] identity ${i}: run "baton login ${i}"`);
+        lines.push(`[missing] identity ${i}: run "laneswap login ${i}"`);
       }
       const shim = await syncShim(dropped.ops, runner, { check });
       for (const a of shim.applied) lines.push(`[shim] ${a}`);

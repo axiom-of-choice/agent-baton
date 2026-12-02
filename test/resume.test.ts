@@ -13,7 +13,7 @@ const quiet = { write: () => true } as unknown as NodeJS.WriteStream;
 const ID = "11111111-aaaa";
 
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "baton-resume-")));
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-resume-")));
   home = path.join(root, "home");
   proj = path.join(home, "alpha", "webapp");
   stateDir = path.join(home, "state");
@@ -72,7 +72,7 @@ function req(over: Partial<ResumeRequest> = {}): ResumeRequest {
   return {
     cwd: proj,
     home,
-    env: { BATON_CONFIG: path.join(home, "config.yaml") },
+    env: { LANESWAP_CONFIG: path.join(home, "config.yaml") },
     makeRunner,
     spawn: fakeSpawn() as never,
     isTTY: true,
@@ -301,7 +301,7 @@ describe("resume", () => {
     const code = await resume(req({ isTTY: false, spawn: spawn as never }), { write: (s: string) => out.push(s) } as never);
     expect(code).toBe(1);
     expect(out.join("")).toBe(
-      "baton resume needs a terminal; use baton sessions list and baton run --account <name> -- --resume <id>\n",
+      "laneswap resume needs a terminal; use laneswap sessions list and laneswap run --account <name> -- --resume <id>\n",
     );
     expect(spawn).not.toHaveBeenCalled();
   });

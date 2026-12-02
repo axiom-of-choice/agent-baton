@@ -107,6 +107,6 @@ export async function addAccount(req: AddAccountRequest): Promise<{ lines: strin
   });
   lines.push(...out.lines);
   if (out.exitCode !== 0) return { lines, exitCode: out.exitCode };
-  lines.push('run "baton sync" to apply');
+  lines.push('run "laneswap sync" to apply');
   return { lines, exitCode: 0 };
 }
