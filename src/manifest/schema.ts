@@ -69,7 +69,7 @@ export const LaneSchema = z.object({
   }).strict().optional(),
   accounts: z.array(Account).min(1),
   compact: z.number().int().min(1).max(99).optional(),
-  agents: z.array(z.enum(["claude", "opencode"])).min(1).default(["claude"]),
+  agents: z.array(z.enum(["claude", "opencode", "codex"])).min(1).default(["claude"]),
 }).strict();
 
 export type Config = z.infer<typeof ConfigSchema>;

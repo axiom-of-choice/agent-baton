@@ -131,7 +131,7 @@ describe("laneswap pickup", () => {
     const program = buildProgram({ cwd: proj, home: root, env: { LANESWAP_CONFIG: configPath } }).exitOverride();
     program.configureOutput({ writeErr: () => undefined });
 
-    await expect(program.parseAsync(["node", "laneswap", "pickup", "--to", "codex"])).rejects.toThrow();
+    await expect(program.parseAsync(["node", "laneswap", "pickup", "--to", "gemini"])).rejects.toThrow();
   });
 
   it("prints the launch for --dry-run", async () => {

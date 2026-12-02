@@ -134,6 +134,7 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
   for (const p of files.created) lines.push(`[${check ? "would create" : "created"}] ${p}`);
   for (const p of files.updated) lines.push(`[${check ? "would update" : "updated"}] ${p}`);
   for (const c of files.conflicts) lines.push(`[conflict] ${c.path}: ${c.reason}`);
+  for (const w of plan.warnings) lines.push(`[warn] ${w}`);
 
   const runner = (opts.makeRunner ?? realRunner)(bin);
   const errors: string[] = [];

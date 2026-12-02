@@ -40,6 +40,10 @@ export type LoginRequest = {
   configPath: string;
   home: string;
   account?: string;
+  // Without it, everything missing is signed in: the accounts, then every Codex lane.
+  agent?: "claude" | "codex";
+  // Only for codex: sign in this lane alone.
+  lane?: string;
   device?: string;
   makeRunner?: (bin: string) => Runner;
   spawner?: Spawner;
@@ -48,8 +52,45 @@ export type LoginRequest = {
 
 type Target = { kind: "subscription"; name: string } | { kind: "profile"; name: string };
 
-export async function login(req: LoginRequest): Promise<{ lines: string[]; exitCode: number }> {
+type Outcome = { lines: string[]; exitCode: number };
+
+// Each Codex lane has its own CODEX_HOME, so each needs its own login.
+async function loginCodex(
+  lanes: { lane: string; codexHome?: string }[],
+  only: string | undefined,
+  spawner: Spawner,
+  log: (line: string) => void,
+): Promise<Outcome> {
+  const codexLanes = lanes.flatMap((l) => (l.codexHome ? [{ lane: l.lane, codexHome: l.codexHome }] : []));
+  const selected = only === undefined ? codexLanes : codexLanes.filter((l) => l.lane === only);
+  if (only !== undefined && selected.length === 0) {
+    return { lines: [`[error] lane "${only}" does not enable codex; codex lanes: ${codexLanes.map((l) => l.lane).join(", ") || "(none)"}`], exitCode: 1 };
+  }
+  const lines: string[] = [];
+  let failed = 0;
+  for (const l of selected) {
+    const env = { CODEX_HOME: l.codexHome };
+    if ((await spawner.capture("codex", ["login", "status"], env)).code === 0) {
+      lines.push(`[ok] codex ${l.lane} signed in`);
+      continue;
+    }
+    log(`logging in codex ${l.lane}`);
+    const code = await spawner.interactive("codex", ["login"], env);
+    if (code !== 0) {
+      lines.push(`[error] codex ${l.lane}: exit ${code}`);
+      failed++;
+    } else {
+      lines.push(`[signed in] codex ${l.lane}`);
+    }
+  }
+  return { lines, exitCode: failed > 0 ? 1 : 0 };
+}
+
+export async function login(req: LoginRequest): Promise<Outcome> {
   const { home } = req;
+  const doClaude = req.agent !== "codex";
+  const doCodex = req.agent === "codex" || (req.agent === undefined && req.account === undefined);
+  let codexLanes: { lane: string; codexHome?: string }[] = [];
   const targets: Target[] = [];
   let bin: string;
   try {
@@ -57,7 +98,8 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
     const plan = compile(input);
     bin = input.config.agentShimBin;
     const seen = new Set<string>();
-    for (const c of plan.lanes) {
+    codexLanes = plan.lanes;
+    for (const c of doClaude ? plan.lanes : []) {
       for (const a of c.accounts) {
         const t: Target =
           a.kind === "subscription"
@@ -80,7 +122,7 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
   let failed = 0;
 
   let selected = targets;
-  if (req.account !== undefined) {
+  if (doClaude && req.account !== undefined) {
     const pathLike = /^[~/.]/.test(req.account);
     const arg = pathLike ? path.resolve(resolvePath(req.account, { home, source: home })) : req.account;
     selected = targets.filter((t) => t.name === arg);
@@ -152,6 +194,11 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
         lines.push(`[logged in] ${t.name}`);
       }
     }
+  }
+  if (doCodex) {
+    const codex = await loginCodex(codexLanes, req.agent === "codex" ? req.lane : undefined, spawner, log);
+    lines.push(...codex.lines);
+    if (codex.exitCode !== 0) failed++;
   }
   return { lines, exitCode: failed > 0 ? 1 : 0 };
 }

@@ -33,6 +33,25 @@ function atomicWrite(file: string, content: string): void {
   fs.renameSync(tmp, file);
 }
 
+const BLOCK_START = "# >>> laneswap (generated; edit the manifest)";
+const BLOCK_END = "# <<< laneswap";
+
+// `text` without laneswap's block, or null when a marker is left unpaired.
+function stripBlock(text: string): string | null {
+  const start = text.indexOf(BLOCK_START + "\n");
+  if (start === -1) return text.includes(BLOCK_END) ? null : text;
+  const endAt = text.indexOf("\n" + BLOCK_END + "\n", start);
+  return endAt === -1 ? null : text.slice(0, start) + text.slice(endAt + BLOCK_END.length + 2);
+}
+
+// The old block is cut out and the new one goes last; everything else stays as it was.
+function withBlock(current: string, content: string): string | null {
+  const rest = stripBlock(current);
+  if (rest === null) return null;
+  const sep = rest === "" || rest.endsWith("\n") ? "" : "\n";
+  return `${rest}${sep}${BLOCK_START}\n${content}${BLOCK_END}\n`;
+}
+
 export function applyFiles(
   ops: FileOp[],
   opts: { check: boolean; stateDir: string },
@@ -56,6 +75,28 @@ export function applyFiles(
           path: op.path,
           reason: `exists and is not laneswap's symlink to ${op.target}`,
         });
+      }
+      continue;
+    }
+
+    if (op.kind === "block") {
+      if (st && !st.isFile()) {
+        report.conflicts.push({ path: op.path, reason: "exists and is not a regular file" });
+        continue;
+      }
+      const current = st ? fs.readFileSync(op.path, "utf8") : "";
+      const next = withBlock(current, op.content);
+      if (next === null) {
+        report.conflicts.push({ path: op.path, reason: "has a laneswap block marker without its pair" });
+      } else if (st && next === current) {
+        report.unchanged.push(op.path);
+      } else {
+        if (!opts.check) {
+          // The folder holds the lane's Codex login, so only the owner may enter it.
+          fs.mkdirSync(path.dirname(op.path), { recursive: true, mode: 0o700 });
+          atomicWrite(op.path, next);
+        }
+        (st ? report.updated : report.created).push(op.path);
       }
       continue;
     }

@@ -14,13 +14,13 @@ The command is `laneswap`.
 |---|---|---|---|---|---|
 | Claude Code | yes | yes | yes | yes | yes |
 | opencode | yes (`agents: [claude, opencode]`, `laneswap run --agent opencode`) | no | no | pickup only (`laneswap pickup --to opencode`) | no |
-| Codex | no | no | no | no | no |
+| Codex | yes (`agents: [claude, codex]`, `laneswap run --agent codex`) | no | no | pickup only (`laneswap pickup --to codex`) | no |
 
 ## Current limits
 
 - Tested only on macOS.
 - Failover is between Claude accounts only.
-- A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude or opencode on it, but the conversation itself does not move. Codex is not supported yet.
+- A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude or opencode on it, but the conversation itself does not move. Codex has its own login per lane and no pool: laneswap does not move a Codex session to another account.
 - `profile` accounts do not join the pool and do not get the lane's `skills`.
 - A session started by an alias in a lane folder asks you to approve the lane's MCP servers; the `approve` setting only reaches `laneswap run`.
 - agent-shim switches accounts when one hits its limit. laneswap only reads the usage agent-shim has stored (`laneswap usage`) and warns before the limit; it does not call Anthropic itself.
@@ -225,7 +225,7 @@ accounts:                    # subscriptions form an agent-shim pool; profiles a
     budget:
       dailyUsd: 20
       monthlyUsd: 300
-agents: [claude, opencode]   # default: [claude]
+agents: [claude, opencode, codex]   # default: [claude]
 ```
 
 A `profile` account is a path to a Claude config directory. laneswap runs the agent with it as `CLAUDE_CONFIG_DIR`.
@@ -239,6 +239,17 @@ accounts:
 compact: 80                  # optional, 1 to 99
 ```
 
+## Codex
+
+A lane with `codex` in `agents` gets its own Codex home at `<stateDir>/codex/<lane>/`, used as `CODEX_HOME` by `laneswap run --agent codex` and `laneswap pickup --to codex`. Codex keeps its login, sessions and config in that folder, so each lane signs in on its own: `laneswap login --agent codex`.
+
+`laneswap sync` writes two things there:
+
+- `AGENTS.md`: the lane's `instructions` files, inlined (Codex has no `@import`). Codex reads at most 32 KiB of it; `sync` warns when it is longer.
+- `config.toml`: the lane's MCP servers as `[mcp_servers.<name>]` tables, between the lines `# >>> laneswap (generated; edit the manifest)` and `# <<< laneswap`. Codex writes to this file too (it records the folders you trust), so laneswap only replaces its own block and leaves the rest as it is.
+
+`skills` and `mcp.approve` do not apply to Codex.
+
 ## Commands
 
 `laneswap instructions` lists step-by-step guides: `laneswap instructions resume` to recover a session, `laneswap instructions new-mac` to set up another Mac.
@@ -248,13 +259,13 @@ Setup
 - `laneswap sync` writes the files and configures agent-shim.
 - `laneswap check` reports what `sync` would change, without changing anything.
 - `laneswap account add <name> [--lane <name>] [--dry-run]` adds a new subscription (agent-shim identity) to a lane's manifest, then signs in to it. With no `--lane` it uses the lane that owns the current directory. It refuses a name already used by another lane.
-- `laneswap login [account]` adds the missing agent-shim identities and signs in. With no argument it handles every subscription whose identity is missing and every profile that is signed out. With an account (a subscription name or a profile folder) it signs that one in again.
+- `laneswap login [account] [--agent claude|codex] [--lane <lane>]` adds the missing agent-shim identities and signs in. With no argument it handles every subscription whose identity is missing and every profile that is signed out, then every Codex lane that is signed out. With an account (a subscription name or a profile folder) it signs that one in again. `--agent codex` signs in only the Codex lanes; add `--lane` for one lane.
 - `laneswap device` prints the device name used to pick per-device folders.
 - `laneswap import-sessions --from <configDir> [--lane <name>] [--dry-run]` copies a lane's transcripts from an old Claude config folder into the folder its laneswap account uses.
 
 Launching
 
-- `laneswap run [--agent claude|opencode] [--account <n>] [--ignore-budget]` launches the agent for the lane that owns this directory. `--account` takes an account number or an agent-shim identity name. `--ignore-budget` lets `--account` use a profile that is over its budget.
+- `laneswap run [--agent claude|opencode|codex] [--account <n>] [--ignore-budget]` launches the agent for the lane that owns this directory. `--account` takes an account number or an agent-shim identity name. `--ignore-budget` lets `--account` use a profile that is over its budget.
 - `laneswap which` takes the same flags and shows the agent, account and command that `run` would use.
 
 Sessions
@@ -272,12 +283,12 @@ Sessions
 Handoff
 
 - `laneswap handoff [--reason limit|manual] [--note <file>]` writes a Markdown handoff note for the lane that owns the current directory: the last task and answer of the newest Claude session, the git status, the diff and the recent commits. It goes to `<stateDir>/handoffs/<lane>/HANDOFF-<time>.md` and `HANDOFF-latest.md`, readable by you only, with API keys, tokens and passwords replaced by `[redacted]` (a fixed pattern list; it does not promise to find every secret). `--note` adds a text file of your own.
-- `laneswap pickup [--to claude|opencode] [--note <path>]` starts the agent with a prompt that tells it to read the latest note (or `--note`) and continue.
+- `laneswap pickup [--to claude|opencode|codex] [--note <path>]` starts the agent with a prompt that tells it to read the latest note (or `--note`) and continue.
 - `laneswap handoff show [--cwd <dir>]` prints the sessions in a folder that stopped on a usage limit. `laneswap handoff read` is the SessionStart hook the plugin calls.
 
 Usage
 
-- `laneswap usage [--refresh] [--json]` prints one row per lane and account: 5-hour and 7-day usage, when each resets (local time) and how old the numbers are. It reads `agent-shim account show --json`, which holds the last numbers seen in the headers of responses that went through agent-shim, so it makes no network call. `--refresh` asks Anthropic for new ones; that endpoint is rate-limited, so use it only when you need it. `profile` accounts show `-`.
+- `laneswap usage [--refresh] [--json]` prints one row per lane and account: 5-hour and 7-day usage, when each resets (local time) and how old the numbers are. It reads `agent-shim account show --json`, which holds the last numbers seen in the headers of responses that went through agent-shim, so it makes no network call. `--refresh` asks Anthropic for new ones; that endpoint is rate-limited, so use it only when you need it. `profile` accounts show `-`. A lane with Codex gets an extra `codex` row, read from the newest `rate_limits` line in that lane's Codex session files; it stays empty until Codex has run in the lane.
 - `laneswap usage check` is the UserPromptSubmit hook the plugin calls. When the session's agent-shim account is at `usageWarnAt` (default 80%) of its 5-hour or 7-day limit, it shows a warning once per session and window, and gives it to Claude as context. It ignores data older than 6 hours and stays silent for `profile` accounts. The warned windows are kept in `<stateDir>/usage-warned.json`.
 - The SessionStart hook also prints `laneswap: account <name>: 5h <n>%, 7d <m>%.` for an agent-shim account with data newer than 6 hours.
 

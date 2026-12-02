@@ -15,7 +15,7 @@ import { recordLaunch } from "../sessions/list.js";
 import { resolveConfigPath } from "./sync.js";
 import path from "node:path";
 
-export type Agent = "claude" | "opencode";
+export type Agent = "claude" | "opencode" | "codex";
 export type SpawnFn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 
 export type LaunchRequest = {
@@ -93,8 +93,8 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
         throw new Error(`unknown account ${req.accountName}; known: ${known.join(", ")}`);
       }
       account = { kind: "subscription", identity: req.accountName };
-    } else if (req.agent === "opencode") {
-      // opencode ignores the agent-shim account, so it never probes the pool.
+    } else if (req.agent === "opencode" || req.agent === "codex") {
+      // opencode and codex ignore the agent-shim account, so they never probe the pool.
       ({ account, note } = pickWithoutProbe(lane, req.accountIndex));
     } else {
       const runner = req.makeRunner(config.agentShimBin);

@@ -82,6 +82,21 @@ export function loadInput(opts: { configPath: string; home: string; device: stri
     mcpFiles[file] = readMcp(file);
   }
 
+  // Codex has no @import, so its AGENTS.md inlines the files; only its lanes need the text.
+  const instructionFiles: CompileInput["instructionFiles"] = {};
+  for (const c of lanes) {
+    if (!c.agents.includes("codex")) continue;
+    for (const p of c.instructions) {
+      const file = resolvePath(p, ctx);
+      if (Object.hasOwn(instructionFiles, file) || !fs.existsSync(file)) continue;
+      try {
+        instructionFiles[file] = fs.readFileSync(file, "utf8");
+      } catch (err) {
+        throw new CompileError([`${file}: ${(err as Error).message}`]);
+      }
+    }
+  }
+
   return {
     config,
     lanes,
@@ -89,6 +104,7 @@ export function loadInput(opts: { configPath: string; home: string; device: stri
     device: opts.device,
     skillsAvailable: listSkills(skillsDir),
     mcpFiles,
+    instructionFiles,
     laneFiles,
   };
 }

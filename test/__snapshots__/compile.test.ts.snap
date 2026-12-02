@@ -125,5 +125,6 @@ exports[`compile > snapshot of the example manifest 1`] = `
       "kind": "resync",
     },
   ],
+  "warnings": [],
 }
 `;
