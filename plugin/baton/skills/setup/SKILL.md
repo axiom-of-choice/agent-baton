@@ -23,7 +23,7 @@ If agent-shim is missing, install it with `npm i -g agent-shim`. If it is older 
 From npm:
 
 ```sh
-npm i -g agent-baton
+npm i -g @axiom-of-choice/agent-baton
 ```
 
 Or from the repo, when the user wants an unreleased version:

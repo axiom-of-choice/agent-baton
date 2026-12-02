@@ -47,7 +47,7 @@ From nothing to `baton run` for one lane with one subscription. Replace `alpha` 
 
    ```sh
    npm i -g agent-shim
-   npm i -g agent-baton
+   npm i -g @axiom-of-choice/agent-baton
    claude plugin marketplace add axiom-of-choice/agent-baton
    claude plugin install baton@agent-baton
    ```

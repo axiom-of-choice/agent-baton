@@ -41,7 +41,7 @@ export const TOPICS: Topic[] = [
       "1. Install Node 22+ and Claude Code, then agent-shim 14.12.0 or later (tested with 14.12.0 and 14.20.1):",
       "     npm i -g agent-shim",
       "   then baton, from npm:",
-      "     npm i -g agent-baton",
+      "     npm i -g @axiom-of-choice/agent-baton",
       "   or from the repo:",
       "     git clone https://github.com/axiom-of-choice/agent-baton.git",
       "     cd agent-baton && npm install && npm run build && npm link",

@@ -1,5 +1,5 @@
 {
-  "name": "agent-baton",
+  "name": "@axiom-of-choice/agent-baton",
   "version": "0.1.0",
   "description": "Pass the baton to the next agent: when one Claude account hits its usage limit, your Claude Code session moves on to the next. Per-folder accounts, MCP servers and skills.",
   "license": "MIT",
