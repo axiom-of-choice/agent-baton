@@ -181,11 +181,11 @@ function switchSession(roots: LocalRoot[], id: string, to: number | undefined, o
   }
   const out = switchBranch(bytes, branches[to - 1]!.rootUuid);
   const mode = fs.statSync(file).mode & 0o777;
-  const tmp = `${file}.baton-tmp-${process.pid}`;
+  const tmp = `${file}.laneswap-tmp-${process.pid}`;
   fs.writeFileSync(tmp, out, { mode });
   fs.chmodSync(tmp, mode);
   fs.renameSync(tmp, file);
-  return { lines: [`continuing branch ${to}; run baton sessions sync to share it`], exitCode: 0 };
+  return { lines: [`continuing branch ${to}; run laneswap sessions sync to share it`], exitCode: 0 };
 }
 
 const pad2 = (n: number): string => String(n).padStart(2, "0");
@@ -370,7 +370,7 @@ async function forgetCommand(
   const question = `Forget ${plan.files.length} files?`;
   if (req.dryRun) return { lines: [`dry run: ${question}`, ...lines], exitCode: 0 };
   if (!req.yes) {
-    if (!(req.isTTY ?? realIsTTY())) return fail("baton sessions forget needs a terminal or --yes");
+    if (!(req.isTTY ?? realIsTTY())) return fail("laneswap sessions forget needs a terminal or --yes");
     const ask = req.confirm ?? (async (message: string) => (await import("@inquirer/prompts")).confirm({ message, default: false }));
     if (!(await ask(`${lines.join("\n")}\n${question}`))) return { lines: ["nothing forgotten"], exitCode: 0 };
   }
@@ -495,7 +495,7 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
     key = readKey(keyFile);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return fail(`no key file at ${keyFile}; run baton sessions init`);
+      return fail(`no key file at ${keyFile}; run laneswap sessions init`);
     }
     return fail(`cannot read key file: ${msg(err)}`);
   }
@@ -569,7 +569,7 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
     else if (a.kind === "merged") {
       const id = path.posix.basename(a.rel).replace(/\.jsonl$/, "");
       lines.push(
-        `[merged] ${a.rel}: ${a.branches} branches; continuing the one from ${hhmm(a.continuing.lastTimestamp)} ("${oneLine(a.continuing.firstUserText, 40)}"); baton sessions switch ${id} for another`,
+        `[merged] ${a.rel}: ${a.branches} branches; continuing the one from ${hhmm(a.continuing.lastTimestamp)} ("${oneLine(a.continuing.firstUserText, 40)}"); laneswap sessions switch ${id} for another`,
       );
     } else if (!req.quiet) {
       lines.push(`[${a.kind}] ${a.rel}`);

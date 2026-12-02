@@ -80,7 +80,7 @@ describe("ConfigSchema", () => {
   it("fills the documented defaults", () => {
     const c = ConfigSchema.parse({ source: "~/notes", lanesDir: "lanes" });
     expect(c.skillsDir).toBe("skills");
-    expect(c.stateDir).toBe("~/.local/state/baton");
+    expect(c.stateDir).toBe("~/.local/state/laneswap");
     expect(c.agentShimBin).toBe("agent-shim");
   });
 
@@ -96,7 +96,7 @@ describe("ConfigSchema", () => {
 
   describe("sessions block", () => {
     const base = { source: "~/notes", lanesDir: "lanes" };
-    const bucket = { endpoint: "https://acc.r2.cloudflarestorage.com", name: "baton-sessions" };
+    const bucket = { endpoint: "https://acc.r2.cloudflarestorage.com", name: "laneswap-sessions" };
 
     it("is optional", () => {
       expect(ConfigSchema.parse(base).sessions).toBeUndefined();
@@ -108,8 +108,8 @@ describe("ConfigSchema", () => {
       expect(c.sessions?.bucket).toEqual({
         ...bucket,
         region: "auto",
-        credentialsFile: "~/.config/baton/r2-credentials",
-        keyFile: "~/.config/baton/sessions.key",
+        credentialsFile: "~/.config/laneswap/r2-credentials",
+        keyFile: "~/.config/laneswap/sessions.key",
       });
     });
 

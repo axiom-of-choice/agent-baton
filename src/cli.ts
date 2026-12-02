@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { deviceName } from "./device.js";
-import { type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
+import { ConfigMigrationError, type Mode, resolveConfigPath, runCommand } from "./commands/sync.js";
 import { importSessions } from "./commands/import-sessions.js";
 import { runSessions, type StoreOptions } from "./commands/sessions.js";
 import type { Store } from "./sessions/store.js";
@@ -47,7 +47,7 @@ function addApplyCommand(program: Command, name: string, mode: Mode, description
   program
     .command(name)
     .description(description)
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (opts: { config?: string }) => {
       const home = os.homedir();
       const out = await runCommand({
@@ -81,7 +81,7 @@ function addLaunchCommand(program: Command, name: string, description: string, d
     .addOption(new Option("--agent <agent>", "agent to launch").choices(["claude", "opencode"]).default("claude"))
     .option("--account <n>", "account number or agent-shim identity name", parseAccount)
     .option("--ignore-budget", "with --account, use a profile even if it is over its budget")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)");
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)");
   if (isRun) cmd.allowUnknownOption().usage("[options] [-- <agent args>]");
 
   cmd.action(async (opts: { agent: Agent; account?: number | string; config?: string; ignoreBudget?: boolean }, self: Command) => {
@@ -144,11 +144,11 @@ function addHandoffCommand(program: Command, deps: CliDeps): void {
 function addImportSessionsCommand(program: Command, deps: CliDeps): void {
   program
     .command("import-sessions")
-    .description("copy a lane's transcripts from an old profile into the folder its baton account uses")
+    .description("copy a lane's transcripts from an old profile into the folder its laneswap account uses")
     .requiredOption("--from <configDir>", "old Claude config directory (read only)")
     .option("--lane <name>", "lane (default: the one that owns the current directory)")
     .option("--dry-run", "show what would be copied, without writing")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (opts: { from: string; lane?: string; dryRun?: boolean; config?: string }) => {
       const out = await importSessions({
         cwd: deps.cwd,
@@ -170,7 +170,7 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
     const cmd = sessions
       .command(name)
       .description(description)
-      .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)");
+      .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)");
     if (withFlags) {
       cmd.option("--dry-run", "show what would change, without writing").option("--quiet", "print only conflicts and errors")
         .option("--timestamp", "start every output line with the time (for log files)");
@@ -200,7 +200,7 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
     .argument("<session-id>", "session id (the transcript file name without .jsonl)")
     .option("--to <n>", "make branch <n> the one claude continues", (v) => Number(v))
     .option("--root <profile>", "profile folder to look in, when the id exists in more than one")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (sessionId: string, opts: { config?: string; to?: number; root?: string }) => {
       const out = await runSessions({
         sub: "switch",
@@ -222,7 +222,7 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
     .option("--here", "only sessions that ran in the current directory or below it")
     .option("--all", "include subagent worktree sessions")
     .option("--json", "print the full records as JSON")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (opts: { days: number; stopped?: boolean; here?: boolean; all?: boolean; json?: boolean; config?: string }) => {
       const out = await runSessions({
         sub: "list",
@@ -247,7 +247,7 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
     .argument("<session-id>", "full session id (the transcript file name without .jsonl)")
     .option("--yes", "do not ask for confirmation")
     .option("--dry-run", "list the files, without changing anything")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (sessionId: string, opts: { config?: string; yes?: boolean; dryRun?: boolean }) => {
       const out = await runSessions({
         sub: "forget",
@@ -266,9 +266,9 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
   sessions
     .command("backfill-devices")
     .description("one-time: record which Mac first uploaded entries made before devices were tracked; run it on the Mac that never downloaded the other Mac's uploads")
-    .requiredOption("--others <device>", "device name (as baton device prints it) of the Mac whose uploads are not on this one")
+    .requiredOption("--others <device>", "device name (as laneswap device prints it) of the Mac whose uploads are not on this one")
     .option("--dry-run", "print the counts, without writing")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (opts: { others: string; config?: string; dryRun?: boolean }) => {
       const out = await runSessions({
         sub: "backfill-devices",
@@ -286,7 +286,7 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
   sessions
     .command("syncthing-setup")
     .description("move each profile's projects folder into the Syncthing folder and leave a symlink")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .option("--dry-run", "show what would change, without writing")
     .option("--switch", "set aside the bucket-mode state file (.bak) and continue")
     .action(async (opts: { config?: string; dryRun?: boolean; switch?: boolean }) => {
@@ -311,7 +311,7 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
     .option("--account <name>", "agent-shim identity to continue with (default: ask)")
     .option("--days <n>", "only sessions touched in the last n days", parseDays, 14)
     .option("--yes", "do not ask when the session is open in another window")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (text: string | undefined, opts: { account?: string; days: number; yes?: boolean; config?: string }) => {
       process.exitCode = await resume({
         cwd: deps.cwd,
@@ -332,7 +332,7 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
-  program.name("baton").description("Per-lane profiles and account failover for Claude Code").version(VERSION);
+  program.name("laneswap").description("Per-lane profiles and account failover for Claude Code").version(VERSION);
   program
     .command("device")
     .description("print the device name used to pick per-device folders")
@@ -342,7 +342,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
     .command("login")
     .description("add missing agent-shim identities and sign in to accounts")
     .argument("[account]", "subscription name or profile folder to sign in again (default: everything missing)")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (account: string | undefined, opts: { config?: string }) => {
       const out = await login({
         configPath: resolveConfigPath(opts.config, deps.env, deps.home),
@@ -361,7 +361,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
     .argument("<name>", "subscription name (lowercase, digits, hyphen)")
     .option("--lane <name>", "lane to add the account to (default: the one that owns this directory)")
     .option("--dry-run", "show the manifest change, without writing or logging in")
-    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (name: string, opts: { lane?: string; dryRun?: boolean; config?: string }) => {
       const out = await addAccount({
         configPath: resolveConfigPath(opts.config, deps.env, deps.home),
@@ -392,11 +392,17 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
       process.exitCode = out.exitCode;
     });
-  program.addHelpText("after", "\nStep-by-step guides: baton instructions");
+  program.addHelpText("after", "\nStep-by-step guides: laneswap instructions");
   return program;
 }
 
 const invoked = process.argv[1] ? realpathSync(process.argv[1]) : "";
 if (invoked === realpathSync(fileURLToPath(import.meta.url))) {
-  await buildProgram().parseAsync(process.argv);
+  try {
+    await buildProgram().parseAsync(process.argv);
+  } catch (err) {
+    if (!(err instanceof ConfigMigrationError)) throw err;
+    console.error(`laneswap: ${err.message}`);
+    process.exitCode = 2;
+  }
 }

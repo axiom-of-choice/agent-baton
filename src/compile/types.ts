@@ -18,7 +18,7 @@ export type ResolvedLane = {
   lane: string;
   dirs: string[]; // absolutas
   accounts: ResolvedAccount[];
-  pool?: string; // "baton-<lane>" si hay alguna cuenta subscription
+  pool?: string; // "laneswap-<lane>" si hay alguna cuenta subscription
   mcpApprove?: string[] | "all";
   opencodeConfig?: string; // ruta absoluta del opencode.json generado
   agents: ("claude" | "opencode")[];

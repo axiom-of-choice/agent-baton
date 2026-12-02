@@ -8,8 +8,8 @@ import { run, which, type LaunchRequest } from "../src/commands/run.js";
 import { fakeRunner, type RunResult } from "../src/shim/runner.js";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
-const poolFree = { "run @pool:baton-alpha --no-pause --no-wait --version": ok() };
-const poolFull = { "run @pool:baton-alpha --no-pause --no-wait --version": { code: 1, stdout: "", stderr: "refused" } };
+const poolFree = { "run @pool:laneswap-alpha --no-pause --no-wait --version": ok() };
+const poolFull = { "run @pool:laneswap-alpha --no-pause --no-wait --version": { code: 1, stdout: "", stderr: "refused" } };
 
 let root: string;
 let home: string;
@@ -17,7 +17,7 @@ let cwd: string;
 let configPath: string;
 
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "baton-run-")));
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-run-")));
   home = path.join(root, "home");
   cwd = path.join(home, "alpha", "webapp");
   fs.mkdirSync(cwd, { recursive: true });
@@ -41,7 +41,7 @@ const alpha = (): Entry => ({
   lane: "alpha",
   dirs: [path.join(home, "alpha")],
   accounts: [{ kind: "subscription", identity: "alpha" }, { kind: "profile", configDir: path.join(home, ".claude-gcp") }],
-  pool: "baton-alpha",
+  pool: "laneswap-alpha",
   agents: ["claude"],
 });
 
@@ -49,7 +49,7 @@ function req(over: Partial<LaunchRequest> = {}): LaunchRequest {
   return {
     cwd,
     home,
-    env: { BATON_CONFIG: configPath },
+    env: { LANESWAP_CONFIG: configPath },
     agent: "claude",
     passthrough: [],
     makeRunner: () => fakeRunner(poolFree),
@@ -65,7 +65,7 @@ describe("which", () => {
     expect(out.lines).toEqual([
       "lane: alpha",
       "account: subscription alpha",
-      `command: agent-shim '["run","@pool:baton-alpha","--no-pause"]'`,
+      `command: agent-shim '["run","@pool:laneswap-alpha","--no-pause"]'`,
     ]);
   });
 
@@ -79,7 +79,7 @@ describe("which", () => {
         "lane: alpha",
         "reason: refused",
         `  --account 2  ${gcp}  pay per token  no budget set  today $1.50`,
-        "  --account 1 --wait  wait for pool baton-alpha",
+        "  --account 1 --wait  wait for pool laneswap-alpha",
       ],
     });
   });
@@ -149,7 +149,7 @@ describe("which", () => {
 
   it("exits 1 and asks for sync when lanes.json is missing", async () => {
     const out = await which(req());
-    expect(out).toEqual({ lines: ['run "baton sync" first'], exitCode: 1 });
+    expect(out).toEqual({ lines: ['run "laneswap sync" first'], exitCode: 1 });
   });
 });
 
@@ -196,7 +196,7 @@ describe("run asking", () => {
     const spawnFn = vi.fn(fakeChild);
     await run(full({ ask: answers("2").ask }), spawnFn as never, quiet);
     expect(spawnFn.mock.calls[0]?.[0]).toBe("agent-shim");
-    expect(spawnFn.mock.calls[0]?.[1]).toEqual(["run", "@pool:baton-alpha", "--no-pause", "--wait"]);
+    expect(spawnFn.mock.calls[0]?.[1]).toEqual(["run", "@pool:laneswap-alpha", "--no-pause", "--wait"]);
   });
 
   it("an empty answer or the cancel number exits 1 without launching", async () => {
@@ -213,7 +213,7 @@ describe("run asking", () => {
     const out: string[] = [];
     await run(full({ ask: answers("").ask }), vi.fn() as never, { write: (s: string) => out.push(s) } as never);
     expect(out.join("")).toBe(
-      `refused\n  1) ${gcp()}  pay per token  no budget set  today $0.00\n  2) wait for pool baton-alpha\n  3) cancel\n`,
+      `refused\n  1) ${gcp()}  pay per token  no budget set  today $0.00\n  2) wait for pool laneswap-alpha\n  3) cancel\n`,
     );
   });
 
@@ -238,7 +238,7 @@ describe("run asking", () => {
     expect(spawnFn).not.toHaveBeenCalled();
     expect(ask).not.toHaveBeenCalled();
     expect(out.join("")).toBe(
-      `refused\n  --account 2  ${gcp()}  pay per token  no budget set  today $0.00\n  --account 1 --wait  wait for pool baton-alpha\nno terminal to ask; pass --account <n>\n`,
+      `refused\n  --account 2  ${gcp()}  pay per token  no budget set  today $0.00\n  --account 1 --wait  wait for pool laneswap-alpha\nno terminal to ask; pass --account <n>\n`,
     );
   });
 
@@ -261,7 +261,7 @@ describe("commander passthrough", () => {
     const program = buildProgram({
       cwd,
       home,
-      env: { BATON_CONFIG: configPath },
+      env: { LANESWAP_CONFIG: configPath },
       makeRunner: () => fakeRunner(poolFree),
       spawn: (cmd, args) => {
         seen.push({ cmd, args });
@@ -269,9 +269,9 @@ describe("commander passthrough", () => {
       },
     });
     program.exitOverride();
-    await program.parseAsync(["node", "baton", "run", "--", "--resume", "abc"]);
+    await program.parseAsync(["node", "laneswap", "run", "--", "--resume", "abc"]);
     expect(seen).toEqual([
-      { cmd: "agent-shim", args: ["run", "@pool:baton-alpha", "--no-pause", "--resume", "abc"] },
+      { cmd: "agent-shim", args: ["run", "@pool:laneswap-alpha", "--no-pause", "--resume", "abc"] },
     ]);
     expect(process.exitCode).toBe(0);
     process.exitCode = undefined;

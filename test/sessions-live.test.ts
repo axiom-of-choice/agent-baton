@@ -6,7 +6,7 @@ import { liveSessions, pidAlive } from "../src/sessions/live.js";
 
 let root: string;
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "baton-live-")));
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-live-")));
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 

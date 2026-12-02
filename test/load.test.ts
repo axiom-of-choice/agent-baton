@@ -15,7 +15,7 @@ afterEach(() => {
 
 // Builds a home with a config pointing at itself and the given lane files.
 function tmpHome(lanes: Record<string, string>): string {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-load-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-load-"));
   tmpDirs.push(home);
   fs.writeFileSync(path.join(home, "config.yaml"), "source: .\nlanesDir: lanes\n");
   fs.mkdirSync(path.join(home, "lanes"));

@@ -18,7 +18,7 @@ export const ConfigSchema = z.object({
   source: z.string().min(1),
   lanesDir: z.string().min(1),
   skillsDir: z.string().min(1).default("skills"),
-  stateDir: z.string().min(1).default("~/.local/state/baton"),
+  stateDir: z.string().min(1).default("~/.local/state/laneswap"),
   agentShimBin: z.string().min(1).default("agent-shim"),
   sessions: z.object({
     mode: z.enum(["bucket", "syncthing"]).default("bucket"),
@@ -26,8 +26,8 @@ export const ConfigSchema = z.object({
       endpoint: z.string().url(),
       name: z.string().min(1),
       region: z.string().default("auto"),
-      credentialsFile: z.string().default("~/.config/baton/r2-credentials"),
-      keyFile: z.string().default("~/.config/baton/sessions.key"),
+      credentialsFile: z.string().default("~/.config/laneswap/r2-credentials"),
+      keyFile: z.string().default("~/.config/laneswap/sessions.key"),
     }).strict().optional(),
     // prefault parses {} through the schema, so the folder default applies when the block is absent.
     syncthing: z.object({

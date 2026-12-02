@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
-  <title id="t">agent-baton: one runner passes a baton to the next</title>
+  <title id="t">agent-laneswap: one runner passes a baton to the next</title>
   <style>
     .ink { fill: #1f2328; }
     .fresh { fill: #1a7f37; }

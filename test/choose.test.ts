@@ -9,10 +9,10 @@ const mk = (accounts: ResolvedAccount[]): ResolvedLane => ({
   lane: "acme",
   dirs: ["/h/acme"],
   accounts,
-  pool: "baton-acme",
+  pool: "laneswap-acme",
   agents: ["claude"],
 });
-const probe = "run @pool:baton-acme --no-pause --no-wait --version";
+const probe = "run @pool:laneswap-acme --no-pause --no-wait --version";
 const exhausted = {
   code: 1,
   stdout: "",
@@ -69,7 +69,7 @@ describe("decideAccount", () => {
       reason: exhaustedReason,
       options: [
         { index: 2, account: p, label: "/p/acme  pay per token  today $1.50 of $20.00, month $30.00 of $200.00" },
-        { index: 0, account: sub, label: "wait for pool baton-acme" },
+        { index: 0, account: sub, label: "wait for pool laneswap-acme" },
       ],
     });
   });
@@ -77,7 +77,7 @@ describe("decideAccount", () => {
   it("empty stderr gives the default reason", async () => {
     const r = fakeRunner({ [probe]: { code: 1, stdout: "", stderr: "" } });
     const d = await decideAccount(mk([sub]), r, zero, {});
-    expect(d).toMatchObject({ kind: "ask", reason: "pool baton-acme has no member with quota" });
+    expect(d).toMatchObject({ kind: "ask", reason: "pool laneswap-acme has no member with quota" });
   });
 
   it("profile over daily budget is blocked", async () => {

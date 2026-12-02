@@ -19,17 +19,17 @@ describe("instructions", () => {
     expect(out.lines[0]).toContain("resume, new-mac");
   });
 
-  // Guides drift when commands are renamed: every `baton <cmd> [<sub>]` they mention must exist.
+  // Guides drift when commands are renamed: every `laneswap <cmd> [<sub>]` they mention must exist.
   it("only mentions commands that exist", () => {
     const program = buildProgram();
     const names = new Map(program.commands.map((c) => [c.name(), new Set(c.commands.map((s) => s.name()))]));
     for (const t of TOPICS) {
       for (const line of t.body) {
-        for (const m of line.matchAll(/baton ([a-z-]+)(?: ([a-z-]+))?/g)) {
+        for (const m of line.matchAll(/laneswap ([a-z-]+)(?: ([a-z-]+))?/g)) {
           const [, cmd, sub] = m;
-          expect(names.has(cmd!), `${t.name}: baton ${cmd}`).toBe(true);
+          expect(names.has(cmd!), `${t.name}: laneswap ${cmd}`).toBe(true);
           const subs = names.get(cmd!)!;
-          if (subs.size > 0) expect(subs.has(sub!), `${t.name}: baton ${cmd} ${sub}`).toBe(true);
+          if (subs.size > 0) expect(subs.has(sub!), `${t.name}: laneswap ${cmd} ${sub}`).toBe(true);
         }
       }
     }

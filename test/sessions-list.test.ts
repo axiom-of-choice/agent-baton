@@ -7,7 +7,7 @@ import { accountNames, deviceLabel, inWorktree, listSessions, readLaunches, reco
 
 let tmp: string;
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "baton-list-")));
+  tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "laneswap-list-")));
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 

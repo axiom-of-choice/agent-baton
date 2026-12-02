@@ -32,7 +32,7 @@ function run(sub: SessionsRequest["sub"], extra: Partial<SessionsRequest> = {}, 
   return runSessions({
     sub,
     home,
-    env: { BATON_DEVICE: "mac-a" },
+    env: { LANESWAP_DEVICE: "mac-a" },
     configPath: cfg,
     makeStore: () => store,
     now: NOW,
@@ -41,7 +41,7 @@ function run(sub: SessionsRequest["sub"], extra: Partial<SessionsRequest> = {}, 
 }
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(path.join(tmpdir(), "baton-sessions-")));
+  home = realpathSync(mkdtempSync(path.join(tmpdir(), "laneswap-sessions-")));
   state = path.join(home, "state");
   cfg = path.join(home, "config.yaml");
 });
@@ -81,7 +81,7 @@ describe("sync", () => {
     writeCreds();
     const r = await run("sync");
     expect(r.exitCode).toBe(1);
-    expect(r.lines).toEqual([`no key file at ${path.join(home, "sessions.key")}; run baton sessions init`]);
+    expect(r.lines).toEqual([`no key file at ${path.join(home, "sessions.key")}; run laneswap sessions init`]);
   });
 
   it("fails on a key file that is not 600", async () => {
@@ -464,7 +464,7 @@ describe("branches", () => {
     const r = await run("sync", { quiet: true }, store);
     expect(r.lines).toHaveLength(1);
     expect(r.lines[0]).toMatch(
-      /^\[merged\] \.claude\/p1\/sess-1\.jsonl: 2 branches; continuing the one from \d\d:\d\d \(".{0,40}"\); baton sessions switch sess-1 for another$/,
+      /^\[merged\] \.claude\/p1\/sess-1\.jsonl: 2 branches; continuing the one from \d\d:\d\d \(".{0,40}"\); laneswap sessions switch sess-1 for another$/,
     );
     expect((await run("status")).lines).toContain("sessions with branches: 1");
   });
@@ -479,7 +479,7 @@ describe("branches", () => {
     expect(list.lines[1]).toMatch(/^  2\) .*  <- claude continues this one$/);
     const before = readFileSync(file());
     const to1 = await run("switch", { sessionId: ID, to: 1 });
-    expect(to1).toEqual({ lines: ["continuing branch 1; run baton sessions sync to share it"], exitCode: 0 });
+    expect(to1).toEqual({ lines: ["continuing branch 1; run laneswap sessions sync to share it"], exitCode: 0 });
     const after = readFileSync(file());
     expect(after.equals(before)).toBe(false);
     expect([...after.toString().split("\n")].sort()).toEqual([...before.toString().split("\n")].sort());
@@ -809,7 +809,7 @@ describe("forget", () => {
   it("without a terminal and without --yes it fails", async () => {
     const store = await setup();
     const r = await run("forget", { sessionId: ID, isTTY: false }, store);
-    expect(r).toEqual({ lines: ["baton sessions forget needs a terminal or --yes"], exitCode: 1 });
+    expect(r).toEqual({ lines: ["laneswap sessions forget needs a terminal or --yes"], exitCode: 1 });
     expect(existsSync(file())).toBe(true);
   });
 
@@ -864,11 +864,11 @@ describe("sync then list", () => {
     const makeRunner = () => fakeRunner({ "identity list --json": { code: 0, stdout: ids, stderr: "" } });
     const list = async (env: NodeJS.ProcessEnv) =>
       JSON.parse((await run("list", { json: true, makeRunner, env, now: () => new Date("2026-11-24T00:00:00Z") }, store)).lines[0]!);
-    const here = await list({ BATON_DEVICE: "mac-a" });
+    const here = await list({ LANESWAP_DEVICE: "mac-a" });
     const by = (data: { sessionId: string }[], id: string) => data.find((d) => d.sessionId.startsWith(id));
     expect(by(here, "aaaaaaaa")).toMatchObject({ device: "mac-a", lastDevice: "mac-a", local: true });
     expect(by(here, "bbbbbbbb")).toMatchObject({ device: "mac-a", lastDevice: "mac-a", local: true });
-    const other = await list({ BATON_DEVICE: "mac-b" });
+    const other = await list({ LANESWAP_DEVICE: "mac-b" });
     expect(by(other, "aaaaaaaa")).toMatchObject({ device: "mac-a", local: false });
   });
 });

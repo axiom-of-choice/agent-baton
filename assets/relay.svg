@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 250" width="820" height="201" role="img" aria-labelledby="t">
-  <title id="t">Relay: lane folder, baton run, alpha-main hits its usage limit and passes the baton to alpha-second, then the profile takes over when the pool is out</title>
+  <title id="t">Relay: lane folder, laneswap run, alpha-main hits its usage limit and passes the baton to alpha-second, then the profile takes over when the pool is out</title>
   <style>
     text { font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; fill: #1f2328; }
     .box { fill: none; stroke: #59636e; stroke-width: 1.5; }
@@ -36,7 +36,7 @@
   <path class="line" d="M140 125H175" marker-end="url(#a)"/>
 
   <rect class="box" x="175" y="85" width="110" height="80" rx="8"/>
-  <text class="name" x="230" y="131" text-anchor="middle">baton run</text>
+  <text class="name" x="230" y="131" text-anchor="middle">laneswap run</text>
 
   <path class="line" d="M285 125H320" marker-end="url(#a)"/>
 

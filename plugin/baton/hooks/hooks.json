@@ -1,3 +1,0 @@
-{"hooks":{
-  "SessionStart":[{"hooks":[{"type":"command","command":"baton handoff read","timeout":10}]}]
-}}

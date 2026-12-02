@@ -86,12 +86,12 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     return 1;
   };
   if (!(req.isTTY ?? realIsTTY())) {
-    return err("baton resume needs a terminal; use baton sessions list and baton run --account <name> -- --resume <id>");
+    return err("laneswap resume needs a terminal; use laneswap sessions list and laneswap run --account <name> -- --resume <id>");
   }
   const prompts = req.prompts ?? (await realPrompts());
 
   const loaded = loadLanes(resolveConfigPath(req.configPath, req.env, req.home), req.home);
-  if (!loaded.ok) return err(loaded.kind === "lanes-missing" ? 'run "baton sync" first' : `${loaded.path}: ${loaded.detail}`);
+  if (!loaded.ok) return err(loaded.kind === "lanes-missing" ? 'run "laneswap sync" first' : `${loaded.path}: ${loaded.detail}`);
 
   try {
     let all = (await collectListed(req, loaded.config, loaded.lanes, loaded.stateDir)).filter((l) => !inWorktree(l));

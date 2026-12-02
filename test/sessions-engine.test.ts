@@ -20,7 +20,7 @@ import { memoryStore, type Store } from "../src/sessions/store.js";
 let tmp: string;
 let key: string;
 beforeEach(async () => {
-  tmp = mkdtempSync(path.join(tmpdir(), "baton-engine-"));
+  tmp = mkdtempSync(path.join(tmpdir(), "laneswap-engine-"));
   key = await generateKey();
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));

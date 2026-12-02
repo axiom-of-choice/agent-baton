@@ -173,7 +173,7 @@ describe("s3Store", () => {
 describe("readCredentials", () => {
   let dir: string;
   beforeEach(() => {
-    dir = mkdtempSync(path.join(tmpdir(), "baton-cred-"));
+    dir = mkdtempSync(path.join(tmpdir(), "laneswap-cred-"));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

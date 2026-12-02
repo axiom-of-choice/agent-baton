@@ -53,14 +53,14 @@ const hasFiles = (dir: string): boolean => {
 
 export async function importSessions(req: ImportRequest): Promise<ImportResult> {
   const loaded = loadLanes(req.configPath, req.home);
-  if (!loaded.ok) return fail(`baton import-sessions: ${loaded.kind}: ${loaded.detail}`);
+  if (!loaded.ok) return fail(`laneswap import-sessions: ${loaded.kind}: ${loaded.detail}`);
   const { config, lanes } = loaded;
 
   const lane = req.lane
     ? lanes.find((c) => c.lane === req.lane)
     : resolveLane(canonicalPath(req.cwd), lanes.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
   if (!lane) {
-    return fail(req.lane ? `baton import-sessions: unknown lane ${req.lane}` : `baton import-sessions: no lane owns ${req.cwd}`);
+    return fail(req.lane ? `laneswap import-sessions: unknown lane ${req.lane}` : `laneswap import-sessions: no lane owns ${req.cwd}`);
   }
 
   let dest: string | undefined;
@@ -69,21 +69,21 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
     try {
       dest = (await identityDirectories(req, config.agentShimBin)).get(first.identity);
     } catch (err) {
-      return fail(`baton import-sessions: ${err instanceof Error ? err.message : String(err)}`);
+      return fail(`laneswap import-sessions: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (dest) dest = path.join(dest, "projects");
   } else {
     const profile = lane.accounts.find((a) => a.kind === "profile");
     if (profile?.kind === "profile") dest = path.join(profile.configDir, "projects");
   }
-  if (!dest) return fail(`baton import-sessions: no destination account for lane ${lane.lane}`);
+  if (!dest) return fail(`laneswap import-sessions: no destination account for lane ${lane.lane}`);
 
   const srcProjects = path.join(req.from, "projects");
   let folders: string[];
   try {
     folders = fs.readdirSync(srcProjects).sort();
   } catch {
-    return fail(`baton import-sessions: cannot read ${srcProjects}`);
+    return fail(`laneswap import-sessions: cannot read ${srcProjects}`);
   }
 
   const dirs = [...new Set(lane.dirs.map(canonicalPath))];

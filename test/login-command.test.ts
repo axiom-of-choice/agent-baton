@@ -31,7 +31,7 @@ function fakeSpawner(opts: { signedOut?: string[]; failLogin?: string[] } = {}):
 const homes: string[] = [];
 
 function makeHome(accounts: string[], extraConfig = ""): string {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-login-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-login-"));
   homes.push(home);
   fs.mkdirSync(path.join(home, "src", "lanes"), { recursive: true });
   fs.mkdirSync(path.join(home, "src", "skills"), { recursive: true });

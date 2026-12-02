@@ -11,7 +11,7 @@ afterEach(() => {
 
 describe("loadLanes", () => {
   it('reports "clientsDir" in the config as a rename to "lanesDir"', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-lanes-"));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-lanes-"));
     tmpDirs.push(home);
     const config = path.join(home, "config.yaml");
     fs.writeFileSync(config, "source: .\nclientsDir: clients\n");

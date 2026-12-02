@@ -26,7 +26,7 @@ function makeHome(
   lanes: Record<string, { identities: string[]; dir: string; instructions?: string[]; devices?: string }>,
   mkdirs = true,
 ): string {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-sync-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-sync-"));
   homes.push(home);
   fs.mkdirSync(path.join(home, "src", "lanes"), { recursive: true });
   fs.mkdirSync(path.join(home, "src", "skills"), { recursive: true });
@@ -51,10 +51,29 @@ afterEach(() => {
 });
 
 describe("resolveConfigPath", () => {
-  it("prefers the flag, then BATON_CONFIG, then the default", () => {
+  it("prefers the flag, then LANESWAP_CONFIG, then the default", () => {
+    expect(resolveConfigPath("/a.yaml", { LANESWAP_CONFIG: "/b.yaml" }, "/h")).toBe("/a.yaml");
+    expect(resolveConfigPath(undefined, { LANESWAP_CONFIG: "/b.yaml" }, "/h")).toBe("/b.yaml");
+    expect(resolveConfigPath(undefined, {}, "/h")).toBe(path.join("/h", ".config", "laneswap", "config.yaml"));
+  });
+
+  it("tells the user to rename BATON_CONFIG when only the old variable is set", () => {
+    expect(() => resolveConfigPath(undefined, { BATON_CONFIG: "/b.yaml" }, "/h")).toThrow(
+      "rename BATON_CONFIG to LANESWAP_CONFIG",
+    );
+    expect(resolveConfigPath(undefined, { BATON_CONFIG: "/b.yaml", LANESWAP_CONFIG: "/c.yaml" }, "/h")).toBe("/c.yaml");
     expect(resolveConfigPath("/a.yaml", { BATON_CONFIG: "/b.yaml" }, "/h")).toBe("/a.yaml");
-    expect(resolveConfigPath(undefined, { BATON_CONFIG: "/b.yaml" }, "/h")).toBe("/b.yaml");
-    expect(resolveConfigPath(undefined, {}, "/h")).toBe(path.join("/h", ".config", "baton", "config.yaml"));
+  });
+
+  it("tells the user to move ~/.config/baton when only the old config exists", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "laneswap-migrate-"));
+    homes.push(home);
+    fs.mkdirSync(path.join(home, ".config", "baton"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".config", "baton", "config.yaml"), "");
+    expect(() => resolveConfigPath(undefined, {}, home)).toThrow("move ~/.config/baton to ~/.config/laneswap");
+    fs.mkdirSync(path.join(home, ".config", "laneswap"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".config", "laneswap", "config.yaml"), "");
+    expect(resolveConfigPath(undefined, {}, home)).toBe(path.join(home, ".config", "laneswap", "config.yaml"));
   });
 });
 
@@ -70,11 +89,11 @@ describe("missing identities (T2.6)", () => {
     const out = await runCommand({ mode: "sync", configPath: path.join(home, "config.yaml"), home, makeRunner: () => runner });
 
     expect(out.lines).toContain(
-      '[missing] identity alpha: run "baton login alpha"',
+      '[missing] identity alpha: run "laneswap login alpha"',
     );
-    expect(runner.calls.some((c) => c.includes("baton-alpha"))).toBe(false);
+    expect(runner.calls.some((c) => c.includes("laneswap-alpha"))).toBe(false);
     expect(runner.calls.some((c) => c.includes("@alpha"))).toBe(false);
-    expect(runner.calls).toContainEqual(["pool", "add", "baton-other", "--identity", "other", "--preference", "listed", "--resume-on-limit"]);
+    expect(runner.calls).toContainEqual(["pool", "add", "laneswap-other", "--identity", "other", "--preference", "listed", "--resume-on-limit"]);
     expect(out.exitCode).toBe(0);
   });
 
@@ -84,7 +103,7 @@ describe("missing identities (T2.6)", () => {
     const out = await runCommand({ mode: "check", configPath: path.join(home, "config.yaml"), home, makeRunner: () => runner });
 
     expect(out.lines.some((l) => l.startsWith("[missing] identity alpha:"))).toBe(true);
-    expect(out.lines.some((l) => l.startsWith("[drift] agent-shim pool add baton-other"))).toBe(true);
+    expect(out.lines.some((l) => l.startsWith("[drift] agent-shim pool add laneswap-other"))).toBe(true);
     expect(runner.calls.every((c) => c.at(-1) === "--json")).toBe(true);
     expect(out.exitCode).toBe(1);
   });
@@ -128,7 +147,7 @@ describe("sync and check", () => {
     const link = path.join(home, "alpha", "CLAUDE.md");
     expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
     expect(out.lines).toContain(`[created] ${link}`);
-    expect(out.lines.some((l) => l.startsWith("[shim] agent-shim pool add baton-alpha"))).toBe(true);
+    expect(out.lines.some((l) => l.startsWith("[shim] agent-shim pool add laneswap-alpha"))).toBe(true);
     expect(out.exitCode).toBe(0);
   });
 
@@ -242,7 +261,7 @@ describe("devices and missing folders (T6.5)", () => {
     const out = await which({
       cwd: fs.realpathSync(path.join(home, "lap", "app")),
       home,
-      env: { BATON_CONFIG: path.join(home, "config.yaml") },
+      env: { LANESWAP_CONFIG: path.join(home, "config.yaml") },
       agent: "claude",
       accountIndex: 1,
       passthrough: [],
