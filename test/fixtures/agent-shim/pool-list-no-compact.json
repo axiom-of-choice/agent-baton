@@ -1,0 +1,11 @@
+[
+  {
+    "name": "pl",
+    "identities": [
+      "i1"
+    ],
+    "preference": "listed",
+    "resumeOnLimit": true,
+    "active": false
+  }
+]
