@@ -16,17 +16,18 @@ To report a problem, [open an issue](https://github.com/axiom-of-choice/agent-la
 
 ## Supported agents
 
-| Agent | Per-lane config (MCP, skills, instructions) | Account pool and failover | Budget | Handoff note | Session sync and resume |
-|---|---|---|---|---|---|
-| Claude Code | yes | yes | yes | yes | yes |
-| opencode | yes (`agents: [claude, opencode]`, `laneswap run --agent opencode`) | no | no | pickup only (`laneswap pickup --to opencode`) | no |
-| Codex | yes (`agents: [claude, codex]`, `laneswap run --agent codex`) | no | no | pickup only (`laneswap pickup --to codex`) | no |
+| Agent | Per-lane config (MCP, skills, instructions) | Account pool and failover | Budget | Handoff note | Session sync and resume | Usage (`laneswap usage`) |
+|---|---|---|---|---|---|---|
+| Claude Code | yes | yes | yes | yes | yes | yes, plus a warning before the limit |
+| opencode | yes (`agents: [claude, opencode]`, `laneswap run --agent opencode`) | no | no | pickup only (`laneswap pickup --to opencode`) | no | no |
+| Codex | yes (`agents: [claude, codex]`, `laneswap run --agent codex`) | no | no | pickup only (`laneswap pickup --to codex`) | no | yes, no warning |
 
 ## Current limits
 
 - Tested only on macOS.
 - Failover is between Claude accounts only.
 - A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude, opencode or codex on it, but the conversation itself does not move. Codex has its own login per lane and no pool: laneswap does not move a Codex session to another account.
+- opencode lanes share one opencode login: laneswap only points `OPENCODE_CONFIG` at the lane's config, so the lane's accounts do not apply to opencode, and `laneswap usage` has no opencode row. Both are open gaps; contributions welcome.
 - `profile` accounts do not join the pool and do not get the lane's `skills`.
 - A session started by an alias in a lane folder asks you to approve the lane's MCP servers; the `approve` setting only reaches `laneswap run`.
 - agent-shim switches accounts when one hits its limit. laneswap only reads the usage agent-shim has stored (`laneswap usage`) and warns before the limit; it does not call Anthropic itself.
@@ -315,7 +316,11 @@ Usage
 - Every write is conditional, so two Macs cannot overwrite each other.
 - It never deletes. `sessions forget` marks the session forgotten in the bucket and moves local files to `<stateDir>/forgotten`.
 - Every Mac must run a laneswap version with device tracking: older versions rebuild manifest entries and drop `device` and `lastDevice`.
+- When it runs, bucket mode: the plugin's SessionStart hook starts `laneswap sessions sync --quiet --timestamp` in the background each time a Claude Code session starts. Its output goes to `<stateDir>/sessions-sync.log`. In Syncthing mode the hook does nothing; Syncthing moves the files itself.
+- There is no periodic sync, and nothing runs when a session ends. The last turns of a session reach the bucket at the next session start on that Mac, or when you run `laneswap sessions sync`. Run it before you switch Macs. Periodic sync is an open gap: [issue 21](https://github.com/axiom-of-choice/agent-laneswap/issues/21).
+- Do not continue the same session on two Macs at the same time: it makes two branches of one transcript. Sync keeps both and never overwrites; `laneswap sessions switch <session-id>` shows them and picks the one Claude continues. Keep one session open on one Mac at a time.
 - If two Macs extend the same transcript, the branches are merged. `sessions switch` shows them and picks the one Claude continues.
+- Memory notes (`.md`) are not merged. If a note changed on both Macs since the last sync, the local file stays and the other Mac's version is saved next to it as `<name>.conflict-<device>-<time>.md`, for example `MEMORY.conflict-macbook-air-2026-12-02T18-00-32-123Z.md` (`<time>` is the UTC time of the sync with `:` and `.` turned into `-`; a `-2`, `-3` follows if the name exists). Conflict copies are never synced. Merge them by hand and delete the copy.
 
 ## Secrets
 
