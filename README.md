@@ -1,16 +1,36 @@
-# baton
+<p align="center"><img src="assets/logo.svg" width="160" alt="agent-baton logo"></p>
 
-Per-client profiles for Claude Code and opencode, on top of [agent-shim](https://github.com/ExaDev/agent-shim).
+# agent-baton
+
+Pass the baton to the next agent: when one Claude account hits its usage limit, your Claude Code session moves on to the next. Per-client accounts, MCP servers and skills. Built on [agent-shim](https://github.com/ExaDev/agent-shim).
+
+![Relay: client folder, baton run, alpha-main hits its usage limit and passes the baton to alpha-second, then the ~/.claude-api profile when the pool is out](assets/relay.svg)
+
+The command is `baton`.
+
+## Scope
+
+The relay, the budget, the handoff and session sync are for Claude Code, between Claude accounts. opencode gets the same MCP servers, skills and instructions per client (`agents: [claude, opencode]`, `baton run --agent opencode`), with no accounts or failover. Moving a session from one agent to another (Claude Code to opencode or Codex) is not supported.
+
+## Your data and your accounts
+
+When a session moves to another account, the whole conversation goes to that account. The pool does this between the accounts of one client, and a subscription belongs to one client only. `baton run --account` and `baton resume --account` are not limited to the client's own accounts: they accept any agent-shim identity on the Mac.
+
+Each organization or workspace has its own data terms, for example a client's Team or Enterprise plan and a personal subscription. You decide which sessions and which context may move between accounts, especially when the data is confidential. baton does not check this.
+
+`baton sessions sync` uploads session transcripts, and memory notes, to the bucket you configure. They are encrypted with age.
 
 agent-shim keeps several Claude accounts side by side and switches between them. A subscription is an agent-shim identity that signs in with a Claude account.
 
 Each client folder gets its own profile: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the client that owns the current directory.
 
-- Account failover: subscriptions form an agent-shim pool, and agent-shim switches between them when one hits its limit. When every subscription is out, `baton run` asks which account to use. It lists the `profile` accounts with today's and this month's spend against their budget. `--account` skips the question.
+- Account failover for Claude Code: subscriptions form an agent-shim pool, and agent-shim switches between them when one hits its limit. When every subscription is out, `baton run` asks which account to use. It lists the `profile` accounts with today's and this month's spend against their budget. `--account` skips the question.
 - Budget: accounts billed by API (`profile`) can have a daily and monthly USD limit.
 - A SessionStart plugin for Claude Code points at sessions in the folder that stopped on a rate limit.
 - Session sync between Macs, encrypted, through an S3-compatible bucket (Cloudflare R2) or Syncthing.
-- Browse sessions of every profile and resume any of them with any account.
+- Browse Claude Code sessions of every profile and resume any of them with any account.
+
+Switching accounts has a cost. The prompt cache belongs to one account, so the account that takes over reads the whole conversation again without it. The first turn after a switch is billed (or counted against the subscription limit) as fresh input for the full history. The longer the session, the more a switch costs. Set `compact` in the client manifest (1 to 99) to compact the session when the account reaches that percent of its quota, which leaves less history to read again. The same applies when you `baton resume` a session with a different account.
 
 ## Requirements
 
@@ -27,9 +47,9 @@ From nothing to `baton run` for one client with one subscription. Replace `alpha
 
    ```sh
    npm i -g agent-shim
-   npm i -g @axiom-of-choice/baton
-   claude plugin marketplace add axiom-of-choice/baton
-   claude plugin install baton@baton
+   npm i -g agent-baton
+   claude plugin marketplace add axiom-of-choice/agent-baton
+   claude plugin install baton@agent-baton
    ```
 
    To install baton from a clone instead, see [CONTRIBUTING.md](CONTRIBUTING.md).

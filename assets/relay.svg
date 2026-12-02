@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 250" width="820" height="201" role="img" aria-labelledby="t">
+  <title id="t">Relay: client folder, baton run, alpha-main hits its usage limit and passes the baton to alpha-second, then the profile takes over when the pool is out</title>
+  <style>
+    text { font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .box { fill: none; stroke: #59636e; stroke-width: 1.5; }
+    .hot { fill: #ddf4e4; stroke: #1a7f37; stroke-width: 2; }
+    .dash { stroke-dasharray: 6 4; }
+    .line { stroke: #59636e; stroke-width: 1.5; fill: none; }
+    .head { fill: #59636e; }
+    .name { font-size: 15px; font-weight: 600; }
+    .sub { font-size: 12px; fill: #59636e; }
+    .lim { font-size: 12px; font-weight: 600; fill: #cf222e; }
+    .ok { font-size: 12px; font-weight: 600; fill: #1a7f37; }
+    .lbl { font-size: 12px; font-style: italic; fill: #59636e; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e6edf3; }
+      .box { stroke: #9198a1; }
+      .hot { fill: #12361d; stroke: #3fb950; }
+      .line { stroke: #9198a1; }
+      .head { fill: #9198a1; }
+      .sub, .lbl { fill: #9198a1; }
+      .lim { fill: #ff7b72; }
+      .ok { fill: #3fb950; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0L10 5L0 10z" class="head"/>
+    </marker>
+  </defs>
+
+  <rect class="box" x="10" y="85" width="130" height="80" rx="8"/>
+  <text class="name" x="75" y="120" text-anchor="middle">~/work/alpha</text>
+  <text class="sub" x="75" y="141" text-anchor="middle">client folder</text>
+
+  <path class="line" d="M140 125H175" marker-end="url(#a)"/>
+
+  <rect class="box" x="175" y="85" width="110" height="80" rx="8"/>
+  <text class="name" x="230" y="131" text-anchor="middle">baton run</text>
+
+  <path class="line" d="M285 125H320" marker-end="url(#a)"/>
+
+  <rect class="box" x="320" y="85" width="140" height="80" rx="8"/>
+  <text class="name" x="390" y="117" text-anchor="middle">alpha-main</text>
+  <text class="sub" x="390" y="137" text-anchor="middle">subscription</text>
+  <text class="lim" x="390" y="155" text-anchor="middle">&#215; usage limit</text>
+
+  <path class="line" d="M460 125H560" marker-end="url(#a)"/>
+  <text class="lbl" x="510" y="113" text-anchor="middle">pass the baton</text>
+
+  <rect class="hot" x="560" y="85" width="160" height="80" rx="8"/>
+  <text class="name" x="640" y="117" text-anchor="middle">alpha-second</text>
+  <text class="sub" x="640" y="137" text-anchor="middle">subscription</text>
+  <text class="ok" x="640" y="155" text-anchor="middle">continues the session</text>
+
+  <path class="line dash" d="M720 125H840" marker-end="url(#a)"/>
+  <text class="lbl" x="780" y="113" text-anchor="middle">when the pool is out</text>
+
+  <rect class="box dash" x="840" y="85" width="170" height="80" rx="8"/>
+  <text class="name" x="925" y="117" text-anchor="middle">~/.claude-api</text>
+  <text class="sub" x="925" y="137" text-anchor="middle">profile</text>
+  <text class="sub" x="925" y="155" text-anchor="middle">configurable budget</text>
+</svg>

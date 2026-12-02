@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Install and configure baton (per-client profiles and account failover for Claude Code and opencode, on top of agent-shim) on a Mac. Use when the user asks to install baton, set it up, add a client, set up session sync, or move baton to another Mac.
+description: Install and configure baton (per-client profiles and account failover for Claude Code, on top of agent-shim; opencode gets per-client config only) on a Mac. Use when the user asks to install baton, set it up, add a client, set up session sync, or move baton to another Mac.
 ---
 
 # Set up baton
@@ -23,21 +23,21 @@ If agent-shim is missing, install it with `npm i -g agent-shim`. If it is older 
 From npm:
 
 ```sh
-npm i -g @axiom-of-choice/baton
+npm i -g agent-baton
 ```
 
 Or from the repo, when the user wants an unreleased version:
 
 ```sh
-git clone https://github.com/axiom-of-choice/baton.git
-cd baton && npm install && npm run build && npm link
+git clone https://github.com/axiom-of-choice/agent-baton.git
+cd agent-baton && npm install && npm run build && npm link
 ```
 
 Then the plugin:
 
 ```sh
-claude plugin marketplace add axiom-of-choice/baton
-claude plugin install baton@baton
+claude plugin marketplace add axiom-of-choice/agent-baton
+claude plugin install baton@agent-baton
 ```
 
 ## 3. Write the config
