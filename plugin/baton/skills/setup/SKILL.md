@@ -12,11 +12,11 @@ Work in this order. Ask the user for anything marked "ask"; never guess account 
 ```sh
 node --version          # needs 22 or later
 claude --version
-agent-shim --version    # needs 14.12.0
+agent-shim --version    # needs 14.12.0 or later (tested with 14.12.0 and 14.20.1)
 baton --version         # already installed?
 ```
 
-If agent-shim is missing or another version, stop and tell the user; baton cannot work without it.
+If agent-shim is missing, install it with `npm i -g agent-shim`. If it is older than the version above, tell the user; baton cannot work with it.
 
 ## 2. Install baton
 

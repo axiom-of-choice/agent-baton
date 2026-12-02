@@ -170,7 +170,7 @@ Conditional headers through each client, against both servers:
 age interop: `age` CLI v1.3.2 (not on PATH; built into T with `go install filippo.io/age/cmd/...`). Encrypted by the CLI for a recipient from `age-encryption`, decrypted in JS: OK. Encrypted in JS, decrypted by `age -d -i`: OK.
 
 Recommendations:
-- S3 client: `aws4fetch` 1.0.20. Zero dependencies, MIT, 84K versus 19M and 26 dependencies, and it behaves the same on both servers. Its API is just signed `fetch`, so T7.4 must build the URLs, parse ListObjectsV2 XML (needs a small parser or regex; not tested) and map 412 to `PreconditionFailed` itself. If Isaac prefers the SDK, pin 3.1162.0 (3.1175.0 is under two weeks old).
+- S3 client: `aws4fetch` 1.0.20. Zero dependencies, MIT, 84K versus 19M and 26 dependencies, and it behaves the same on both servers. Its API is just signed `fetch`, so T7.4 must build the URLs, parse ListObjectsV2 XML (needs a small parser or regex; not tested) and map 412 to `PreconditionFailed` itself. If the SDK is preferred, pin 3.1162.0 (3.1175.0 is under two weeks old).
 - age: `age-encryption` 0.3.1. Audit clean, older than two weeks, interoperates with the Go CLI in both directions.
 
 ### Not measured

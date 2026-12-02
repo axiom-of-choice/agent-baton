@@ -3,6 +3,21 @@
   "version": "0.1.0",
   "description": "Per-client profiles and account failover for Claude Code and opencode, on top of agent-shim.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/axiom-of-choice/baton.git"
+  },
+  "homepage": "https://github.com/axiom-of-choice/baton#readme",
+  "bugs": {
+    "url": "https://github.com/axiom-of-choice/baton/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "opencode",
+    "agent-shim",
+    "cli",
+    "profiles"
+  ],
   "type": "module",
   "bin": {
     "baton": "dist/cli.js"
