@@ -9,7 +9,7 @@ type PoolState = {
   identities: string[];
   preference: string;
   resumeOnLimit: boolean;
-  compactBeforeLimit: boolean;
+  compactBeforeLimit?: boolean; // agent-shim omits the key when the pool has no compact
   compactAtUtilisation?: number;
 };
 type State = {
@@ -68,7 +68,7 @@ function poolMatches(op: Extract<ShimOp, { kind: "pool" }>, cur: PoolState): boo
     cur.identities.every((id, i) => id === op.identities[i]) &&
     cur.preference === "listed" &&
     cur.resumeOnLimit === true &&
-    cur.compactBeforeLimit === wantCompact &&
+    (cur.compactBeforeLimit ?? false) === wantCompact &&
     (!wantCompact || cur.compactAtUtilisation === op.compactAt)
   );
 }

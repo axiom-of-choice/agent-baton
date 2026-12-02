@@ -96,6 +96,13 @@ describe("syncShim", () => {
     expect(rep.drift).toHaveLength(2);
   });
 
+  it("pool without compact matches the state agent-shim lists for it (no compactBeforeLimit key)", async () => {
+    const r = fakeRunner({ ...empty, "pool list --json": ok(fx("pool-list-no-compact")) });
+    const rep = await syncShim([{ kind: "pool", name: "pl", identities: ["i1"] }], r, { check: true });
+    expect(rep.drift).toEqual([]);
+    expect(rep.errors).toEqual([]);
+  });
+
   it("failed command goes to errors, skips the rest of that op, continues with the next", async () => {
     const r = fakeRunner({ ...empty, "profile add p1": { code: 1, stdout: "", stderr: "boom" } });
     const rep = await syncShim(ops, r, { check: false });
