@@ -318,6 +318,7 @@ Usage
 - Two syncs on one Mac never overlap: a second one exits at once.
 - Content is encrypted with age. Object names are HMACs, so the bucket shows no session ids or paths.
 - Every write is conditional, so two Macs cannot overwrite each other.
+- Each sync first reads `_format` in the bucket and stops without writing if a newer laneswap changed the bucket format; upgrade laneswap on that Mac.
 - It never deletes. `sessions forget` marks the session forgotten in the bucket and moves local files to `<stateDir>/forgotten`.
 - Every Mac must run a laneswap version with device tracking: older versions rebuild manifest entries and drop `device` and `lastDevice`.
 - Do not continue the same session on two Macs at the same time: it makes two branches of one transcript. Sync keeps both and never overwrites; `laneswap sessions switch <session-id>` shows them and picks the one Claude continues. Keep one session open on one Mac at a time.
