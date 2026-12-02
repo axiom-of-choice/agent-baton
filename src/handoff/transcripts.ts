@@ -13,7 +13,7 @@ export function projectDirName(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, "-");
 }
 
-function entryText(entry: any): string {
+export function entryText(entry: any): string {
   const content = entry?.message?.content;
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";

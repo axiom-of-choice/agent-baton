@@ -15,6 +15,8 @@ import { login, type Spawner } from "./commands/login.js";
 import { addAccount } from "./commands/account.js";
 import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
+import { handoffNote } from "./commands/handoff-note.js";
+import { pickup } from "./commands/pickup.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
 import { renderStopped } from "./handoff/render.js";
 import { realRunner, type Runner } from "./shim/runner.js";
@@ -110,7 +112,24 @@ function addLaunchCommand(program: Command, name: string, description: string, d
 function addHandoffCommand(program: Command, deps: CliDeps): void {
   const handoff = program
     .command("handoff")
-    .description("show or read the sessions in a folder that stopped on a usage limit");
+    .description("write a handoff note for the next agent (subcommands: show, read)")
+    .addOption(new Option("--reason <reason>", "why the note is written").choices(["limit", "manual"]).default("manual"))
+    .option("--note <file>", "text file to include as the agent's own note")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .action(async (opts: { reason: "limit" | "manual"; note?: string; config?: string }) => {
+      const out = await handoffNote({
+        cwd: deps.cwd,
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        reason: opts.reason,
+        noteFile: opts.note,
+        makeRunner: deps.makeRunner,
+        now: deps.now ?? (() => new Date()),
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
   const hookIo = (): HookIo => ({
     stdin: deps.stdin,
     stdout: (text) => process.stdout.write(text),
@@ -139,6 +158,33 @@ function addHandoffCommand(program: Command, deps: CliDeps): void {
     .command("read")
     .description("SessionStart hook: print the pending note for the payload's folder and mark it consumed")
     .action(() => handoffRead(hookIo()));
+}
+
+function addPickupCommand(program: Command, deps: CliDeps): void {
+  program
+    .command("pickup")
+    .description("continue the work of the latest handoff note in another agent")
+    .addOption(new Option("--to <agent>", "agent to continue in").choices(["claude", "opencode"]).default("claude"))
+    .option("--note <path>", "note to read (default: the lane's HANDOFF-latest.md)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .addOption(new Option("--dry-run", "print the launch without starting the agent").hideHelp())
+    .action(async (opts: { to: Agent; note?: string; config?: string; dryRun?: boolean }) => {
+      const out = await pickup(
+        {
+          cwd: deps.cwd,
+          home: deps.home,
+          env: deps.env,
+          configPath: opts.config,
+          agent: opts.to,
+          noteFile: opts.note,
+          dryRun: opts.dryRun === true,
+          makeRunner: deps.makeRunner,
+        },
+        deps.spawn,
+      );
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
 }
 
 function addImportSessionsCommand(program: Command, deps: CliDeps): void {
@@ -380,6 +426,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   addLaunchCommand(program, "run", "launch the agent for the lane that owns this directory", deps, true);
   addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);
   addHandoffCommand(program, deps);
+  addPickupCommand(program, deps);
   addImportSessionsCommand(program, deps);
   addSessionsCommand(program, deps);
   addResumeCommand(program, deps);
