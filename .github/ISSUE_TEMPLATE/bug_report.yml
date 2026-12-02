@@ -1,0 +1,48 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and literal output
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: laneswap, agent-shim, claude, codex or opencode if used, and OS
+      placeholder: |
+        laneswap --version:
+        agent-shim --version:
+        claude --version:
+        OS:
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Lane config excerpt
+      description: Secrets removed
+      render: yaml
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Secrets
+      options:
+        - label: I removed tokens, keys and private paths from what I pasted
+          required: true
