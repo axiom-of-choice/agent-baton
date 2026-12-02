@@ -1,5 +1,15 @@
 # Contributing
 
+## Reporting issues
+
+Use the [bug or feature form](https://github.com/axiom-of-choice/agent-laneswap/issues/new/choose). A useful bug report has:
+
+- what happened and what you expected;
+- the command you ran and its literal output;
+- the versions: `laneswap --version`, `agent-shim --version`, `claude --version`, `codex` or `opencode` if used, and your OS;
+- an excerpt of the lane config, if it matters;
+- no tokens, keys or private paths.
+
 ## Setup
 
 Node 22+.
@@ -14,14 +24,17 @@ npm run typecheck
 ## Layout of `src/`
 
 - `cli.ts`: the `laneswap` command and its options.
-- `commands/`: one file per command group (`sync` and `check`, `login`, `account`, `run` and `which`, `resume`, `sessions`, `import-sessions`, `instructions`), plus config and manifest loading in `lanes.ts`.
+- `commands/`: one file per command group (`sync` and `check`, `login`, `account`, `run` and `which`, `resume`, `sessions`, `import-sessions`, `instructions`, `handoff-note`, `pickup`, `usage`), plus config and manifest loading in `lanes.ts`.
 - `manifest/`: the config and lane manifest schemas (zod) and their loading.
-- `compile/`: turns manifests into a plan of file operations and agent-shim operations, and validates it.
+- `compile/`: turns manifests into a plan of file operations and agent-shim operations, and validates it. `compile/codex.ts` renders a Codex lane's `AGENTS.md` and the MCP block of its `config.toml`.
 - `apply/`: writes the plan's files; it never overwrites a file laneswap did not generate.
 - `shim/`: runs agent-shim (`runner.ts`) and brings its identities, profiles, rules and pools to the plan (`sync.ts`).
 - `launch/`: finds the lane that owns a folder, chooses the account, builds the command `run` executes.
 - `budget/`: reads a profile's transcripts to add up today's and this month's spend.
 - `handoff/`: finds sessions that stopped on a usage limit; the SessionStart hook prints them.
+  - `handoff/note.ts`: builds the handoff note from the last exchange of a session and the git state.
+  - `handoff/redact.ts`: replaces API keys, tokens and passwords in a note with `[redacted]`.
+- `usage/`: reads account usage for `laneswap usage` and the UserPromptSubmit warning; `shim.ts` parses agent-shim, `codex.ts` reads Codex session files, `warn.ts` decides when to warn.
 - `sessions/`: session listing, encryption, merge and sync through the bucket or Syncthing.
 - `device.ts`, `paths.ts`, `terminal.ts`, `version.ts`: device name, path expansion, terminal input, version.
 

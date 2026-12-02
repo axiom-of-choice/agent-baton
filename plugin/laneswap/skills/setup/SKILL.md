@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Install and configure laneswap (per-lane profiles and account failover for Claude Code, on top of agent-shim; opencode gets per-lane config only) on a Mac. Use when the user asks to install laneswap, set it up, add a lane, set up session sync, or move laneswap to another Mac.
+description: Install and configure laneswap (per-lane profiles and account failover for Claude Code, on top of agent-shim; opencode and Codex get per-lane config and handoff pickup) on a Mac. Use when the user asks to install laneswap, set it up, add a lane, set up session sync, or move laneswap to another Mac.
 ---
 
 # Set up laneswap
@@ -76,7 +76,7 @@ accounts:
       monthlyUsd: 300
 ```
 
-Optional fields: `instructions`, `skills` (`all` or a list), `mcp: {file, approve}`, `compact` (1 to 99), `agents: [claude, opencode]`, and `devices: {<device>: {dirs: [...]}}` when folders differ on another Mac (`laneswap device` prints this Mac's name). The README has the full example.
+Optional fields: `instructions`, `skills` (`all` or a list), `mcp: {file, approve}`, `compact` (1 to 99), `agents: [claude, opencode, codex]` (default `[claude]`), and `devices: {<device>: {dirs: [...]}}` when folders differ on another Mac (`laneswap device` prints this Mac's name). The README has the full example.
 
 ## 5. Accounts
 
@@ -101,7 +101,20 @@ laneswap which     # from a lane folder: shows the account and command run would
 
 `laneswap sync` asks before creating a missing lane folder. If it reports `[missing] identity`, go back to step 5.
 
-## 7. Session sync between Macs (optional)
+## 7. Codex, usage warnings and handoff (optional)
+
+Codex: ask whether the lane should use it. If yes, add `codex` to the lane's `agents`, then `laneswap sync` writes the lane's own Codex home (`AGENTS.md` and the MCP servers in `config.toml`). Each lane signs in on its own, and the user finishes the browser login:
+
+```sh
+laneswap login --agent codex [--lane <lane>]
+laneswap run --agent codex
+```
+
+Usage warning: the plugin runs `laneswap usage check` on every prompt. When the session's account passes `usageWarnAt` (default 0.8, a share from 0 to 1) of its 5-hour or 7-day limit, it warns once per session and window. To change it, set `usageWarnAt: 0.9` in `~/.config/laneswap/config.yaml`. `laneswap usage` prints the numbers; it reads what agent-shim stored and makes no network call.
+
+Handoff: before stopping, or when a session hits a limit, run `laneswap handoff` from the lane folder. It writes a redacted note with the last task, the git status and the diff. Then `laneswap pickup --to claude|opencode|codex` starts that agent on the note. The conversation itself does not move.
+
+## 8. Session sync between Macs (optional)
 
 Ask which mode: `bucket` (S3-compatible, such as Cloudflare R2) or `syncthing`.
 
@@ -126,7 +139,7 @@ Then, on the first Mac only, `laneswap sessions init` creates `~/.config/laneswa
 
 Syncthing: `sessions: {mode: syncthing}`, share the folder (default `~/agent-sync`) in Syncthing, then `laneswap sessions syncthing-setup --dry-run` and the same without `--dry-run`.
 
-## 8. Another Mac
+## 9. Another Mac
 
 `laneswap instructions new-mac` prints the steps. In short: same config and source folder, copy the two secret files, `laneswap login` to sign in to every account again (logins stay in the old Mac's Keychain), `laneswap sync`, `laneswap sessions sync`.
 

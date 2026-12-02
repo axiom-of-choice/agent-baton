@@ -2,11 +2,17 @@
 
 # agent-laneswap
 
-Pass the baton to the next agent: when one Claude account hits its usage limit, your Claude Code session moves on to the next. Per-folder accounts, MCP servers and skills. Built on [agent-shim](https://github.com/ExaDev/agent-shim).
+Pass the baton to the next agent. When one Claude account hits its usage limit, your Claude Code session moves on to the next; before that, laneswap warns you, and a handoff note lets Codex or opencode pick up the work. Per-folder accounts, MCP servers, skills and instructions. Built on [agent-shim](https://github.com/ExaDev/agent-shim).
 
 ![Relay: lane folder, laneswap run, alpha-main hits its usage limit and passes the baton to alpha-second, then the ~/.claude-api profile when the pool is out](assets/relay.svg)
 
 The command is `laneswap`.
+
+## Open to contributions: please test and report
+
+laneswap is new (0.x) and tested only on two Macs. Testing on other setups is the most useful contribution: other macOS versions, Linux, other account mixes, Codex and opencode lanes.
+
+To report a problem, [open an issue](https://github.com/axiom-of-choice/agent-laneswap/issues/new/choose) with the bug or feature template. Include `laneswap --version`, `agent-shim --version`, `claude --version`, your OS, the command you ran and its literal output, with secrets removed. PRs are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Supported agents
 
@@ -20,7 +26,7 @@ The command is `laneswap`.
 
 - Tested only on macOS.
 - Failover is between Claude accounts only.
-- A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude or opencode on it, but the conversation itself does not move. Codex has its own login per lane and no pool: laneswap does not move a Codex session to another account.
+- A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude, opencode or codex on it, but the conversation itself does not move. Codex has its own login per lane and no pool: laneswap does not move a Codex session to another account.
 - `profile` accounts do not join the pool and do not get the lane's `skills`.
 - A session started by an alias in a lane folder asks you to approve the lane's MCP servers; the `approve` setting only reaches `laneswap run`.
 - agent-shim switches accounts when one hits its limit. laneswap only reads the usage agent-shim has stored (`laneswap usage`) and warns before the limit; it does not call Anthropic itself.
@@ -159,6 +165,17 @@ accounts:
 ```
 
 `~/.claude-api` is a Claude config folder; `laneswap login` signs it in if it is signed out. When all subscriptions are out, `laneswap run` asks whether to use the profile or wait for the pool.
+
+### Watch usage and hand off
+
+```sh
+laneswap usage                              # 5-hour and 7-day usage per account
+laneswap handoff                            # write a note when you stop work
+laneswap pickup --to codex                  # start Codex on the latest note
+laneswap login --agent codex                # one-time Codex sign-in, needs `codex` in the lane's `agents`
+```
+
+The plugin warns you in Claude Code when an account passes `usageWarnAt` (default 0.8) of a limit. To change it, set `usageWarnAt: 0.9` in `config.yaml`. See Commands for the options.
 
 ## Lanes
 
