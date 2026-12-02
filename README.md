@@ -13,14 +13,14 @@ The command is `laneswap`.
 | Agent | Per-lane config (MCP, skills, instructions) | Account pool and failover | Budget | Handoff note | Session sync and resume |
 |---|---|---|---|---|---|
 | Claude Code | yes | yes | yes | yes | yes |
-| opencode | yes (`agents: [claude, opencode]`, `laneswap run --agent opencode`) | no | no | no | no |
+| opencode | yes (`agents: [claude, opencode]`, `laneswap run --agent opencode`) | no | no | pickup only (`laneswap pickup --to opencode`) | no |
 | Codex | no | no | no | no | no |
 
 ## Current limits
 
 - Tested only on macOS.
 - Failover is between Claude accounts only.
-- A session cannot move from one agent to another (Claude Code to opencode or Codex).
+- A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude or opencode on it, but the conversation itself does not move. Codex is not supported yet.
 - `profile` accounts do not join the pool and do not get the lane's `skills`.
 - A session started by an alias in a lane folder asks you to approve the lane's MCP servers; the `approve` setting only reaches `laneswap run`.
 - agent-shim switches accounts when one hits its limit; laneswap does not watch usage itself.
@@ -270,6 +270,8 @@ Sessions
 
 Handoff
 
+- `laneswap handoff [--reason limit|manual] [--note <file>]` writes a Markdown handoff note for the lane that owns the current directory: the last task and answer of the newest Claude session, the git status, the diff and the recent commits. It goes to `<stateDir>/handoffs/<lane>/HANDOFF-<time>.md` and `HANDOFF-latest.md`, readable by you only, with API keys, tokens and passwords replaced by `[redacted]` (a fixed pattern list; it does not promise to find every secret). `--note` adds a text file of your own.
+- `laneswap pickup [--to claude|opencode] [--note <path>]` starts the agent with a prompt that tells it to read the latest note (or `--note`) and continue.
 - `laneswap handoff show [--cwd <dir>]` prints the sessions in a folder that stopped on a usage limit. `laneswap handoff read` is the SessionStart hook the plugin calls.
 
 ## Session sync
