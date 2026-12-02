@@ -36,10 +36,10 @@ beforeEach(() => {
   state = join(root, "state");
   mkdirSync(proj);
   mkdirSync(state);
-  writeFileSync(join(root, "config.yaml"), `source: ${root}\nclientsDir: clients\nstateDir: ${state}\n`);
+  writeFileSync(join(root, "config.yaml"), `source: ${root}\nlanesDir: lanes\nstateDir: ${state}\n`);
   writeFileSync(
-    join(state, "clients.json"),
-    JSON.stringify([{ client: "acme", dirs: [proj], accounts: [{ kind: "profile", configDir: cfgA }], agents: ["claude"] }]),
+    join(state, "lanes.json"),
+    JSON.stringify([{ lane: "acme", dirs: [proj], accounts: [{ kind: "profile", configDir: cfgA }], agents: ["claude"] }]),
   );
   const dir = join(cfgA, "projects", projectDirName(proj));
   mkdirSync(dir, { recursive: true });

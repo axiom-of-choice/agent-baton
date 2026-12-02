@@ -83,10 +83,10 @@ describe("baton handoff read", () => {
   const payload = (cwd: string, sessionId = SELF_ID) =>
     JSON.stringify({ session_id: sessionId, cwd, hook_event_name: "SessionStart", source: "startup" });
 
-  function writeClients(accounts: unknown[], dirs: string[] = [proj]) {
+  function writeLanes(accounts: unknown[], dirs: string[] = [proj]) {
     writeFileSync(
-      join(state, "clients.json"),
-      JSON.stringify([{ client: "acme", dirs, accounts, agents: ["claude"] }]),
+      join(state, "lanes.json"),
+      JSON.stringify([{ lane: "acme", dirs, accounts, agents: ["claude"] }]),
     );
   }
 
@@ -109,11 +109,11 @@ describe("baton handoff read", () => {
     state = join(root, "state");
     mkdirSync(proj);
     mkdirSync(state);
-    writeFileSync(join(tmp, "config.yaml"), `source: ${root}\nclientsDir: clients\nstateDir: ${state}\n`);
+    writeFileSync(join(tmp, "config.yaml"), `source: ${root}\nlanesDir: lanes\nstateDir: ${state}\n`);
   });
 
   it("prints the notice for a stopped session in a profile folder", async () => {
-    writeClients([{ kind: "profile", configDir: cfgA }]);
+    writeLanes([{ kind: "profile", configDir: cfgA }]);
     const file = transcript(cfgA, "stopped", stoppedFx);
 
     await baton("read", payload(proj));
@@ -129,7 +129,7 @@ describe("baton handoff read", () => {
 
   it("reads subscription transcripts from the identity directory", async () => {
     const identDir = join(root, "ident-i1");
-    writeClients([{ kind: "subscription", identity: "i1" }]);
+    writeLanes([{ kind: "subscription", identity: "i1" }]);
     transcript(identDir, "stopped", stoppedFx);
     const runner = fakeRunner({
       "identity list --json": {
@@ -146,7 +146,7 @@ describe("baton handoff read", () => {
   });
 
   it("keeps profile sessions when identity list fails", async () => {
-    writeClients([
+    writeLanes([
       { kind: "profile", configDir: cfgA },
       { kind: "subscription", identity: "i1" },
     ]);
@@ -159,8 +159,8 @@ describe("baton handoff read", () => {
     expect(err).toContain("subscription transcripts skipped");
   });
 
-  it("collects the stopped session from every profile of the client", async () => {
-    writeClients([
+  it("collects the stopped session from every profile of the lane", async () => {
+    writeLanes([
       { kind: "profile", configDir: cfgA },
       { kind: "profile", configDir: cfgB },
     ]);
@@ -174,7 +174,7 @@ describe("baton handoff read", () => {
   });
 
   it("excludes the session that is reading", async () => {
-    writeClients([{ kind: "profile", configDir: cfgA }]);
+    writeLanes([{ kind: "profile", configDir: cfgA }]);
     transcript(cfgA, SELF_ID, stoppedFx);
 
     await baton("read", payload(proj, SELF_ID));
@@ -183,7 +183,7 @@ describe("baton handoff read", () => {
   });
 
   it("ignores a session that resumed and moved on", async () => {
-    writeClients([{ kind: "profile", configDir: cfgA }]);
+    writeLanes([{ kind: "profile", configDir: cfgA }]);
     transcript(cfgA, "two-turns", twoTurnsFx);
 
     await baton("read", payload(proj));
@@ -191,7 +191,7 @@ describe("baton handoff read", () => {
     expect(out).toBe("");
   });
 
-  it("prints nothing without clients.json", async () => {
+  it("prints nothing without lanes.json", async () => {
     transcript(cfgA, "stopped", stoppedFx);
 
     await baton("read", payload(proj));
@@ -200,8 +200,8 @@ describe("baton handoff read", () => {
     expect(err).toBe("");
   });
 
-  it("prints nothing for a folder that no client owns", async () => {
-    writeClients([{ kind: "profile", configDir: cfgA }]);
+  it("prints nothing for a folder that no lane owns", async () => {
+    writeLanes([{ kind: "profile", configDir: cfgA }]);
     transcript(cfgA, "stopped", stoppedFx);
 
     await baton("read", payload(join(root, "other")));
@@ -211,7 +211,7 @@ describe("baton handoff read", () => {
 
   it("prints nothing without a config file", async () => {
     rmSync(join(tmp, "config.yaml"));
-    writeClients([{ kind: "profile", configDir: cfgA }]);
+    writeLanes([{ kind: "profile", configDir: cfgA }]);
     transcript(cfgA, "stopped", stoppedFx);
 
     await baton("read", payload(proj));
@@ -229,7 +229,7 @@ describe("baton handoff read", () => {
 
   describe("background session sync", () => {
     const sessionsCfg = (mode: string) =>
-      `source: ${root}\nclientsDir: clients\nstateDir: ${state}\n` +
+      `source: ${root}\nlanesDir: lanes\nstateDir: ${state}\n` +
       (mode === "none"
         ? ""
         : `sessions:\n  mode: ${mode}\n` +
@@ -264,7 +264,7 @@ describe("baton handoff read", () => {
 
     beforeEach(() => {
       spawned = [];
-      writeClients([{ kind: "profile", configDir: cfgA }]);
+      writeLanes([{ kind: "profile", configDir: cfgA }]);
     });
 
     it("spawns a detached sync with the log file as stdout and stderr in bucket mode", async () => {
@@ -377,7 +377,7 @@ describe("baton handoff read", () => {
       });
     }
 
-    beforeEach(() => writeClients([{ kind: "profile", configDir: cfgA }]));
+    beforeEach(() => writeLanes([{ kind: "profile", configDir: cfgA }]));
 
     it("names the identity whose directory is CLAUDE_CONFIG_DIR", async () => {
       identity("bravo", UUID_B);

@@ -1,19 +1,19 @@
-import type { ResolvedAccount, ResolvedClient } from "../compile/types.js";
+import type { ResolvedAccount, ResolvedLane } from "../compile/types.js";
 import type { Runner } from "../shim/runner.js";
 import type { Spend } from "../budget/spend.js";
 
 // Never calls the runner: --account if given, else the first account.
-export function pickWithoutProbe(client: ResolvedClient, accountIndex?: number): { account: ResolvedAccount; note?: string } {
-  const accounts = client.accounts;
+export function pickWithoutProbe(lane: ResolvedLane, accountIndex?: number): { account: ResolvedAccount; note?: string } {
+  const accounts = lane.accounts;
   if (accountIndex !== undefined) {
     const account = Number.isInteger(accountIndex) ? accounts[accountIndex - 1] : undefined;
     if (!account) {
-      throw new Error(`account ${accountIndex} does not exist for ${client.client}; it has ${accounts.length}`);
+      throw new Error(`account ${accountIndex} does not exist for ${lane.lane}; it has ${accounts.length}`);
     }
     return { account };
   }
   const first = accounts[0];
-  if (!first) throw new Error(`client ${client.client} has no accounts`);
+  if (!first) throw new Error(`lane ${lane.lane} has no accounts`);
   return { account: first };
 }
 
@@ -47,9 +47,9 @@ function profileLabel(a: ProfileAccount, s: Spend): string {
   return label;
 }
 
-function buildOptions(client: ResolvedClient, spend: (configDir: string) => Spend): AccountOption[] {
+function buildOptions(lane: ResolvedLane, spend: (configDir: string) => Spend): AccountOption[] {
   const options: AccountOption[] = [];
-  client.accounts.forEach((account, i) => {
+  lane.accounts.forEach((account, i) => {
     if (account.kind !== "profile") return;
     const s = spend(account.configDir);
     const option: AccountOption = { index: i + 1, account, label: profileLabel(account, s) };
@@ -57,25 +57,25 @@ function buildOptions(client: ResolvedClient, spend: (configDir: string) => Spen
     if (blocked) option.blocked = blocked;
     options.push(option);
   });
-  const firstSub = client.accounts.find((a) => a.kind === "subscription");
-  if (client.pool && firstSub) {
-    options.push({ index: 0, account: firstSub, label: `wait for pool ${client.pool}` });
+  const firstSub = lane.accounts.find((a) => a.kind === "subscription");
+  if (lane.pool && firstSub) {
+    options.push({ index: 0, account: firstSub, label: `wait for pool ${lane.pool}` });
   }
   return options;
 }
 
 export async function decideAccount(
-  client: ResolvedClient,
+  lane: ResolvedLane,
   runner: Runner,
   spend: (configDir: string) => Spend,
   opts: { accountIndex?: number; ignoreBudget?: boolean },
 ): Promise<Decision> {
-  const accounts = client.accounts;
+  const accounts = lane.accounts;
   if (opts.accountIndex !== undefined) {
     const n = opts.accountIndex;
     const account = Number.isInteger(n) ? accounts[n - 1] : undefined;
     if (!account) {
-      throw new Error(`account ${n} does not exist for ${client.client}; it has ${accounts.length}`);
+      throw new Error(`account ${n} does not exist for ${lane.lane}; it has ${accounts.length}`);
     }
     if (account.kind === "profile" && !opts.ignoreBudget) {
       const blocked = overBudget(account, spend(account.configDir));
@@ -89,7 +89,7 @@ export async function decideAccount(
   }
 
   const first = accounts[0];
-  if (!first) throw new Error(`client ${client.client} has no accounts`);
+  if (!first) throw new Error(`lane ${lane.lane} has no accounts`);
 
   if (first.kind === "profile") {
     const blocked = overBudget(first, spend(first.configDir));
@@ -97,18 +97,18 @@ export async function decideAccount(
     return {
       kind: "ask",
       reason: `${first.configDir} is over its budget: ${blocked}`,
-      options: buildOptions(client, spend),
+      options: buildOptions(lane, spend),
     };
   }
 
-  const pool = client.pool;
-  if (!pool) throw new Error(`client ${client.client} has no pool`);
+  const pool = lane.pool;
+  if (!pool) throw new Error(`lane ${lane.lane} has no pool`);
   const res = await runner.run(["run", `@pool:${pool}`, "--no-pause", "--no-wait", "--version"]);
   if (res.code === 0) return { kind: "go", account: first };
   const line = res.stderr.split("\n").find((l) => l.trim() !== "")?.trim();
   return {
     kind: "ask",
     reason: line ?? `pool ${pool} has no member with quota`,
-    options: buildOptions(client, spend),
+    options: buildOptions(lane, spend),
   };
 }

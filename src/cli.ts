@@ -144,18 +144,18 @@ function addHandoffCommand(program: Command, deps: CliDeps): void {
 function addImportSessionsCommand(program: Command, deps: CliDeps): void {
   program
     .command("import-sessions")
-    .description("copy a client's transcripts from an old profile into the folder its baton account uses")
+    .description("copy a lane's transcripts from an old profile into the folder its baton account uses")
     .requiredOption("--from <configDir>", "old Claude config directory (read only)")
-    .option("--client <name>", "client (default: the one that owns the current directory)")
+    .option("--lane <name>", "lane (default: the one that owns the current directory)")
     .option("--dry-run", "show what would be copied, without writing")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
-    .action(async (opts: { from: string; client?: string; dryRun?: boolean; config?: string }) => {
+    .action(async (opts: { from: string; lane?: string; dryRun?: boolean; config?: string }) => {
       const out = await importSessions({
         cwd: deps.cwd,
         home: deps.home,
         configPath: resolveConfigPath(opts.config, deps.env, deps.home),
         from: path.resolve(deps.cwd, opts.from),
-        client: opts.client,
+        lane: opts.lane,
         dryRun: opts.dryRun === true,
         makeRunner: deps.makeRunner,
       });
@@ -332,7 +332,7 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
-  program.name("baton").description("Per-client profiles and account failover for Claude Code").version(VERSION);
+  program.name("baton").description("Per-lane profiles and account failover for Claude Code").version(VERSION);
   program
     .command("device")
     .description("print the device name used to pick per-device folders")
@@ -354,21 +354,21 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
       process.exitCode = out.exitCode;
     });
-  const account = program.command("account").description("add an account to a client");
+  const account = program.command("account").description("add an account to a lane");
   account
     .command("add")
-    .description("add a new subscription (agent-shim identity) to a client and sign in to it")
+    .description("add a new subscription (agent-shim identity) to a lane and sign in to it")
     .argument("<name>", "subscription name (lowercase, digits, hyphen)")
-    .option("--client <name>", "client to add the account to (default: the one that owns this directory)")
+    .option("--lane <name>", "lane to add the account to (default: the one that owns this directory)")
     .option("--dry-run", "show the manifest change, without writing or logging in")
     .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
-    .action(async (name: string, opts: { client?: string; dryRun?: boolean; config?: string }) => {
+    .action(async (name: string, opts: { lane?: string; dryRun?: boolean; config?: string }) => {
       const out = await addAccount({
         configPath: resolveConfigPath(opts.config, deps.env, deps.home),
         home: deps.home,
         cwd: deps.cwd,
         name,
-        client: opts.client,
+        lane: opts.lane,
         dryRun: opts.dryRun === true,
         makeRunner: deps.makeRunner,
         spawner: deps.spawner,
@@ -377,7 +377,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
       process.exitCode = out.exitCode;
     });
   addApplyCommand(program, "check", "check", "report what sync would change, without changing anything");
-  addLaunchCommand(program, "run", "launch the agent for the client that owns this directory", deps, true);
+  addLaunchCommand(program, "run", "launch the agent for the lane that owns this directory", deps, true);
   addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);
   addHandoffCommand(program, deps);
   addImportSessionsCommand(program, deps);

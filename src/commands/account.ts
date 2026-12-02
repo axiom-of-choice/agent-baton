@@ -4,7 +4,7 @@ import YAML from "yaml";
 import { compile } from "../compile/compile.js";
 import { CompileError } from "../compile/validate.js";
 import { deviceName } from "../device.js";
-import { resolveClient } from "../launch/resolve.js";
+import { resolveLane } from "../launch/resolve.js";
 import { loadInput } from "../manifest/load.js";
 import { resolvePath } from "../paths.js";
 import { type Runner } from "../shim/runner.js";
@@ -15,7 +15,7 @@ export type AddAccountRequest = {
   home: string;
   cwd: string;
   name: string;
-  client?: string;
+  lane?: string;
   device?: string;
   dryRun?: boolean;
   makeRunner?: (bin: string) => Runner;
@@ -54,41 +54,41 @@ export async function addAccount(req: AddAccountRequest): Promise<{ lines: strin
   }
 
   let target;
-  if (req.client !== undefined) {
-    target = plan.clients.find((c) => c.client === req.client);
+  if (req.lane !== undefined) {
+    target = plan.lanes.find((c) => c.lane === req.lane);
     if (!target) {
       return {
-        lines: [`[error] unknown client "${req.client}"; known: ${plan.clients.map((c) => c.client).join(", ") || "(none)"}`],
+        lines: [`[error] unknown lane "${req.lane}"; known: ${plan.lanes.map((c) => c.lane).join(", ") || "(none)"}`],
         exitCode: 1,
       };
     }
   } else {
-    target = resolveClient(req.cwd, plan.clients);
+    target = resolveLane(req.cwd, plan.lanes);
     if (!target) {
-      return { lines: [`[error] ${req.cwd} is not owned by a client; pass --client`], exitCode: 1 };
+      return { lines: [`[error] ${req.cwd} is not owned by a lane; pass --lane`], exitCode: 1 };
     }
   }
 
-  for (const c of plan.clients) {
+  for (const c of plan.lanes) {
     for (const a of c.accounts) {
       if (a.kind === "subscription" && a.identity === name) {
         return {
-          lines: [`[error] identity "${name}" is already used by client "${c.client}"; one client per account`],
+          lines: [`[error] identity "${name}" is already used by lane "${c.lane}"; one lane per account`],
           exitCode: 1,
         };
       }
     }
   }
 
-  const fileName = input.clientFiles[target.client];
+  const fileName = input.laneFiles[target.lane];
   if (fileName === undefined) {
-    return { lines: [`[error] no manifest file for client "${target.client}"`], exitCode: 1 };
+    return { lines: [`[error] no manifest file for lane "${target.lane}"`], exitCode: 1 };
   }
   const source = resolvePath(input.config.source, { home: req.home, source: req.home });
-  const clientsDir = resolvePath(input.config.clientsDir, { home: req.home, source });
-  const file = path.join(clientsDir, fileName);
+  const lanesDir = resolvePath(input.config.lanesDir, { home: req.home, source });
+  const file = path.join(lanesDir, fileName);
 
-  const lines = [`${req.dryRun ? "[would add]" : "[added]"} subscription ${name} to client ${target.client}`];
+  const lines = [`${req.dryRun ? "[would add]" : "[added]"} subscription ${name} to lane ${target.lane}`];
   if (req.dryRun) return { lines, exitCode: 0 };
 
   try {

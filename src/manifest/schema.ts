@@ -1,8 +1,22 @@
 import { z } from "zod";
 
+// Keys renamed from client to lane; the old ones fail with the exact change to make.
+export const RENAMED_KEYS = {
+  config: { clientsDir: "lanesDir" },
+  lane: { client: "lane" },
+} as const;
+
+// `suffix` is ":" for YAML manifest keys, so the message reads like the line to edit.
+export function renamedKeyProblems(raw: unknown, renames: Readonly<Record<string, string>>, suffix = ""): string[] {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+  return Object.entries(renames)
+    .filter(([old]) => Object.hasOwn(raw, old))
+    .map(([old, current]) => `rename "${old}${suffix}" to "${current}${suffix}"`);
+}
+
 export const ConfigSchema = z.object({
   source: z.string().min(1),
-  clientsDir: z.string().min(1),
+  lanesDir: z.string().min(1),
   skillsDir: z.string().min(1).default("skills"),
   stateDir: z.string().min(1).default("~/.local/state/baton"),
   agentShimBin: z.string().min(1).default("agent-shim"),
@@ -37,8 +51,8 @@ const Account = z.union([
   }).strict(),
 ]);
 
-export const ClientSchema = z.object({
-  client: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+export const LaneSchema = z.object({
+  lane: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
   dirs: z.array(z.string().min(1)).min(1),
   devices: z
     .record(
@@ -58,4 +72,4 @@ export const ClientSchema = z.object({
 }).strict();
 
 export type Config = z.infer<typeof ConfigSchema>;
-export type Client = z.infer<typeof ClientSchema>;
+export type Lane = z.infer<typeof LaneSchema>;

@@ -6,7 +6,7 @@ import { inWorktree, type Listed } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
 import { realIsTTY } from "../terminal.js";
 import { deviceName } from "../device.js";
-import { loadClients } from "./clients.js";
+import { loadLanes } from "./lanes.js";
 import { type LaunchRequest, run, type SpawnFn } from "./run.js";
 import { collectListed, sessionLines, tilde } from "./sessions.js";
 import { resolveConfigPath } from "./sync.js";
@@ -90,11 +90,11 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
   }
   const prompts = req.prompts ?? (await realPrompts());
 
-  const loaded = loadClients(resolveConfigPath(req.configPath, req.env, req.home), req.home);
-  if (!loaded.ok) return err(loaded.kind === "clients-missing" ? 'run "baton sync" first' : `${loaded.path}: ${loaded.detail}`);
+  const loaded = loadLanes(resolveConfigPath(req.configPath, req.env, req.home), req.home);
+  if (!loaded.ok) return err(loaded.kind === "lanes-missing" ? 'run "baton sync" first' : `${loaded.path}: ${loaded.detail}`);
 
   try {
-    let all = (await collectListed(req, loaded.config, loaded.clients, loaded.stateDir)).filter((l) => !inWorktree(l));
+    let all = (await collectListed(req, loaded.config, loaded.lanes, loaded.stateDir)).filter((l) => !inWorktree(l));
     if (req.text) all = all.filter((l) => matches(l, req.text!));
     if (all.length === 0) return err("no sessions found");
     // Stable sort: sessions from the current folder first, each group keeps its newest-first order.

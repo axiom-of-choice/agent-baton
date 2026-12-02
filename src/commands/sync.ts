@@ -30,14 +30,14 @@ export function resolveConfigPath(flag: string | undefined, env: NodeJS.ProcessE
   return flag ?? env.BATON_CONFIG ?? path.join(home, ".config", "baton", "config.yaml");
 }
 
-// Drops the shim ops of every client whose subscription identity is absent, so no pool is created with a missing identity.
+// Drops the shim ops of every lane whose subscription identity is absent, so no pool is created with a missing identity.
 export function dropMissingIdentities(
   plan: Plan,
   present: Set<string>,
 ): { ops: ShimOp[]; missing: string[] } {
   const missing = new Set<string>();
   const droppedPools = new Set<string>();
-  for (const c of plan.clients) {
+  for (const c of plan.lanes) {
     if (!c.pool) continue;
     const absent = c.accounts.flatMap((a) => (a.kind === "subscription" && !present.has(a.identity) ? [a.identity] : []));
     if (absent.length === 0) continue;
@@ -52,7 +52,7 @@ export function dropMissingIdentities(
   return { ops, missing: [...missing] };
 }
 
-// Checks each client folder. In sync a missing one is created if the user says so; otherwise
+// Checks each lane folder. In sync a missing one is created if the user says so; otherwise
 // (or in check) it is reported, and the file ops inside it are dropped.
 async function checkDirs(
   plan: Plan,
@@ -62,7 +62,7 @@ async function checkDirs(
   const skipped: string[] = [];
   let missing = 0;
   const seen = new Set<string>();
-  for (const c of plan.clients) {
+  for (const c of plan.lanes) {
     for (const dir of c.dirs) {
       if (seen.has(dir) || fs.existsSync(dir)) continue;
       seen.add(dir);
@@ -70,7 +70,7 @@ async function checkDirs(
         lines.push(`[missing dir] ${dir}`);
         missing++;
         skipped.push(dir);
-      } else if (opts.isTTY && /^y(es)?$/i.test((await opts.ask(`create ${dir} for client ${c.client}? [y/N] `)).trim())) {
+      } else if (opts.isTTY && /^y(es)?$/i.test((await opts.ask(`create ${dir} for lane ${c.lane}? [y/N] `)).trim())) {
         fs.mkdirSync(dir, { recursive: true });
         lines.push(`[created dir] ${dir}`);
       } else {
@@ -130,7 +130,7 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
   const errors: string[] = [];
   const drift: string[] = [];
   let missing: string[] = [];
-  // No shim ops means no client has a subscription account: agent-shim has nothing to do, so don't call it.
+  // No shim ops means no lane has a subscription account: agent-shim has nothing to do, so don't call it.
   if (plan.shim.length > 0) {
     const ids = await listIdentities(runner);
     if ("error" in ids) {

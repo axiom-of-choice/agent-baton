@@ -1,9 +1,9 @@
-import type { ResolvedAccount, ResolvedClient } from "../compile/types.js";
+import type { ResolvedAccount, ResolvedLane } from "../compile/types.js";
 
 export type Launch = { cmd: string; args: string[]; env: Record<string, string> };
 
 export function buildLaunch(o: {
-  client: ResolvedClient;
+  lane: ResolvedLane;
   agent: "claude" | "opencode";
   account: ResolvedAccount;
   passthrough: string[];
@@ -12,28 +12,28 @@ export function buildLaunch(o: {
   // The account was chosen explicitly: launch its identity, not the pool.
   pinned?: boolean;
 }): Launch {
-  const { client, agent, account, passthrough, agentShimBin, waitForPool, pinned } = o;
+  const { lane, agent, account, passthrough, agentShimBin, waitForPool, pinned } = o;
 
   if (agent === "opencode") {
-    if (!client.opencodeConfig) throw new Error(`client ${client.client} does not enable opencode`);
-    return { cmd: "opencode", args: passthrough, env: { OPENCODE_CONFIG: client.opencodeConfig } };
+    if (!lane.opencodeConfig) throw new Error(`lane ${lane.lane} does not enable opencode`);
+    return { cmd: "opencode", args: passthrough, env: { OPENCODE_CONFIG: lane.opencodeConfig } };
   }
 
   const settings =
-    client.mcpApprove === "all"
+    lane.mcpApprove === "all"
       ? ["--settings", JSON.stringify({ enableAllProjectMcpServers: true })]
-      : client.mcpApprove
-        ? ["--settings", JSON.stringify({ enabledMcpjsonServers: client.mcpApprove })]
+      : lane.mcpApprove
+        ? ["--settings", JSON.stringify({ enabledMcpjsonServers: lane.mcpApprove })]
         : [];
 
   if (account.kind === "subscription" && pinned) {
     return { cmd: agentShimBin, args: ["run", "@" + account.identity, "--no-pause", ...settings, ...passthrough], env: {} };
   }
   if (account.kind === "subscription") {
-    if (!client.pool) throw new Error(`client ${client.client} has no pool`);
+    if (!lane.pool) throw new Error(`lane ${lane.lane} has no pool`);
     return {
       cmd: agentShimBin,
-      args: ["run", "@pool:" + client.pool, "--no-pause", ...(waitForPool ? ["--wait"] : []), ...settings, ...passthrough],
+      args: ["run", "@pool:" + lane.pool, "--no-pause", ...(waitForPool ? ["--wait"] : []), ...settings, ...passthrough],
       env: {},
     };
   }

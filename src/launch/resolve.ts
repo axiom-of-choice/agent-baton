@@ -1,9 +1,9 @@
-import type { ResolvedClient } from "../compile/types.js";
+import type { ResolvedLane } from "../compile/types.js";
 
-export function resolveClient(cwd: string, clients: ResolvedClient[]): ResolvedClient | undefined {
-  let best: ResolvedClient | undefined;
+export function resolveLane(cwd: string, lanes: ResolvedLane[]): ResolvedLane | undefined {
+  let best: ResolvedLane | undefined;
   let bestLen = -1;
-  for (const c of clients) {
+  for (const c of lanes) {
     for (const dir of c.dirs) {
       const prefix = dir.endsWith("/") ? dir : dir + "/";
       const matches = cwd === dir || cwd.startsWith(prefix);

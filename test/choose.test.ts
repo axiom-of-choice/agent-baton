@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { decideAccount } from "../src/launch/choose.js";
 import { fakeRunner } from "../src/shim/runner.js";
-import type { ResolvedAccount, ResolvedClient } from "../src/compile/types.js";
+import type { ResolvedAccount, ResolvedLane } from "../src/compile/types.js";
 
 const sub: ResolvedAccount = { kind: "subscription", identity: "i1" };
 const prof: ResolvedAccount = { kind: "profile", configDir: "/p/acme" };
-const mk = (accounts: ResolvedAccount[]): ResolvedClient => ({
-  client: "acme",
+const mk = (accounts: ResolvedAccount[]): ResolvedLane => ({
+  lane: "acme",
   dirs: ["/h/acme"],
   accounts,
   pool: "baton-acme",

@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Install and configure baton (per-client profiles and account failover for Claude Code, on top of agent-shim; opencode gets per-client config only) on a Mac. Use when the user asks to install baton, set it up, add a client, set up session sync, or move baton to another Mac.
+description: Install and configure baton (per-lane profiles and account failover for Claude Code, on top of agent-shim; opencode gets per-lane config only) on a Mac. Use when the user asks to install baton, set it up, add a lane, set up session sync, or move baton to another Mac.
 ---
 
 # Set up baton
@@ -48,24 +48,24 @@ Ask: where the source folder should live (default `~/baton-source`), and whether
 
 ```yaml
 source: ~/baton-source
-clientsDir: clients
+lanesDir: lanes
 ```
 
 Inside `source`:
 
 ```
-clients/<client>.yaml       one manifest per client
-skills/<name>/SKILL.md      optional, skills a client can use
+lanes/<lane>.yaml       one manifest per lane
+skills/<name>/SKILL.md      optional, skills a lane can use
 instructions/<file>.md      optional, instruction files
-mcp/<client>.json           optional, {"mcpServers": {...}}
+mcp/<lane>.json           optional, {"mcpServers": {...}}
 ```
 
-## 4. Write one manifest per client
+## 4. Write one manifest per lane
 
-Ask, per client: its name (lowercase, digits and `-`), its folders, and its accounts.
+Ask, per lane: its name (lowercase, digits and `-`), its folders, and its accounts.
 
 ```yaml
-client: alpha
+lane: alpha
 dirs:
   - ~/work/alpha
 accounts:
@@ -81,12 +81,12 @@ Optional fields: `instructions`, `skills` (`all` or a list), `mcp: {file, approv
 ## 5. Accounts
 
 ```sh
-baton account add <name> [--client <name>]   # new subscription: appends it to a client and signs in
+baton account add <name> [--lane <name>]   # new subscription: appends it to a lane and signs in
 baton login             # every missing identity and every signed-out profile
 baton login <account>   # one subscription name or profile folder, even if already signed in
 ```
 
-`baton account add` edits the client manifest (default: the client that owns the current directory), adds the agent-shim identity and signs it in. It refuses a name already used by another client.
+`baton account add` edits the lane manifest (default: the lane that owns the current directory), adds the agent-shim identity and signs it in. It refuses a name already used by another lane.
 
 Logging in needs the user at the keyboard (they finish OAuth in the browser). Tell them the command and wait; do not try to log in for them.
 
@@ -96,10 +96,10 @@ Logging in needs the user at the keyboard (they finish OAuth in the browser). Te
 baton check     # what sync would change; fix every error it prints
 baton sync      # writes files and configures agent-shim
 baton check     # must print ok
-baton which     # from a client folder: shows the account and command run would use
+baton which     # from a lane folder: shows the account and command run would use
 ```
 
-`baton sync` asks before creating a missing client folder. If it reports `[missing] identity`, go back to step 5.
+`baton sync` asks before creating a missing lane folder. If it reports `[missing] identity`, go back to step 5.
 
 ## 7. Session sync between Macs (optional)
 

@@ -5,17 +5,19 @@ import { z } from "zod";
 import { CompileError } from "../compile/validate.js";
 import type { CompileInput, McpServer } from "../compile/types.js";
 import { resolvePath } from "../paths.js";
-import { ClientSchema, ConfigSchema } from "./schema.js";
+import { LaneSchema, ConfigSchema, RENAMED_KEYS, renamedKeyProblems } from "./schema.js";
 
-export type LoadedInput = CompileInput & { clientFiles: Record<string, string> };
+export type LoadedInput = CompileInput & { laneFiles: Record<string, string> };
 
-function readYaml<T>(file: string, schema: z.ZodType<T>): T {
+function readYaml<T>(file: string, schema: z.ZodType<T>, renames: Readonly<Record<string, string>>, suffix = ""): T {
   let raw: unknown;
   try {
     raw = parse(fs.readFileSync(file, "utf8"));
   } catch (err) {
     throw new CompileError([`${file}: ${(err as Error).message}`]);
   }
+  const renamed = renamedKeyProblems(raw, renames, suffix);
+  if (renamed.length > 0) throw new CompileError(renamed.map((p) => `${file}: ${p}`));
   const res = schema.safeParse(raw);
   if (!res.success) throw new CompileError([`${file}: ${z.prettifyError(res.error)}`]);
   return res.data;
@@ -53,27 +55,27 @@ function readMcp(file: string): { mcpServers: Record<string, McpServer> } {
 
 export function loadInput(opts: { configPath: string; home: string; device: string }): LoadedInput {
   const { home } = opts;
-  const config = readYaml(opts.configPath, ConfigSchema);
+  const config = readYaml(opts.configPath, ConfigSchema, RENAMED_KEYS.config);
   const source = resolvePath(config.source, { home, source: home });
   const ctx = { home, source };
-  const clientsDir = resolvePath(config.clientsDir, ctx);
+  const lanesDir = resolvePath(config.lanesDir, ctx);
   const skillsDir = resolvePath(config.skillsDir, ctx);
 
-  const clients: LoadedInput["clients"] = [];
-  const clientFiles: Record<string, string> = {};
-  for (const file of listYamlFiles(clientsDir)) {
-    const client = readYaml(path.join(clientsDir, file), ClientSchema);
-    if (Object.hasOwn(clientFiles, client.client)) {
+  const lanes: LoadedInput["lanes"] = [];
+  const laneFiles: Record<string, string> = {};
+  for (const file of listYamlFiles(lanesDir)) {
+    const lane = readYaml(path.join(lanesDir, file), LaneSchema, RENAMED_KEYS.lane, ":");
+    if (Object.hasOwn(laneFiles, lane.lane)) {
       throw new CompileError([
-        `client "${client.client}" is defined in ${clientFiles[client.client]} and ${file}`,
+        `lane "${lane.lane}" is defined in ${laneFiles[lane.lane]} and ${file}`,
       ]);
     }
-    clientFiles[client.client] = file;
-    clients.push(client);
+    laneFiles[lane.lane] = file;
+    lanes.push(lane);
   }
 
   const mcpFiles: CompileInput["mcpFiles"] = {};
-  for (const c of clients) {
+  for (const c of lanes) {
     if (!c.mcp) continue;
     const file = resolvePath(c.mcp.file, ctx);
     if (Object.hasOwn(mcpFiles, file) || !fs.existsSync(file)) continue;
@@ -82,11 +84,11 @@ export function loadInput(opts: { configPath: string; home: string; device: stri
 
   return {
     config,
-    clients,
+    lanes,
     home,
     device: opts.device,
     skillsAvailable: listSkills(skillsDir),
     mcpFiles,
-    clientFiles,
+    laneFiles,
   };
 }
