@@ -102,7 +102,18 @@ From nothing to `baton run` for one client with one subscription. Replace `alpha
 
 ### Add a fallback account
 
-Add a second subscription, and a `profile` account billed by API with a budget, to `~/baton-source/clients/alpha.yaml`:
+Add a second subscription from the client folder (or pass `--client alpha`):
+
+```sh
+cd ~/work/alpha
+baton account add alpha-second
+```
+
+It appends the subscription to `~/baton-source/clients/alpha.yaml`, adds the agent-shim identity and opens the browser to sign in. If it worked, you see `[added] subscription alpha-second to client alpha`, then `[added] identity alpha-second` and `[logged in] alpha-second`, then `run "baton sync" to apply`. `baton account add alpha-second --dry-run` prints only the first line and changes nothing.
+
+Then `baton sync` and `baton check`. The subscriptions form an agent-shim pool: when `alpha-main` hits its limit, agent-shim moves to `alpha-second`.
+
+To offer an API-billed account when every subscription is out, add a `profile` with a budget to the manifest by hand. `account add` only adds subscriptions.
 
 ```yaml
 accounts:
@@ -114,7 +125,7 @@ accounts:
       monthlyUsd: 300
 ```
 
-Then `baton login`, `baton sync` and `baton check`. The subscriptions form an agent-shim pool: when `alpha-main` hits its limit, agent-shim moves to `alpha-second`. When both are out, `baton run` asks whether to use the profile or wait for the pool. The profile folder `~/.claude-api` is a Claude config folder; `baton login` signs it in if it is signed out.
+`~/.claude-api` is a Claude config folder; `baton login` signs it in if it is signed out. When all subscriptions are out, `baton run` asks whether to use the profile or wait for the pool.
 
 ## Configure
 

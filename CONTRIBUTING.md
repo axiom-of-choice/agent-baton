@@ -14,7 +14,7 @@ npm run typecheck
 ## Layout of `src/`
 
 - `cli.ts`: the `baton` command and its options.
-- `commands/`: one file per command group (`sync` and `check`, `login`, `run` and `which`, `resume`, `sessions`, `import-sessions`, `instructions`), plus config and manifest loading in `clients.ts`.
+- `commands/`: one file per command group (`sync` and `check`, `login`, `account`, `run` and `which`, `resume`, `sessions`, `import-sessions`, `instructions`), plus config and manifest loading in `clients.ts`.
 - `manifest/`: the config and client manifest schemas (zod) and their loading.
 - `compile/`: turns manifests into a plan of file operations and agent-shim operations, and validates it.
 - `apply/`: writes the plan's files; it never overwrites a file baton did not generate.
