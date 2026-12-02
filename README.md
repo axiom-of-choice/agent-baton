@@ -23,7 +23,7 @@ The command is `laneswap`.
 - A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude or opencode on it, but the conversation itself does not move. Codex is not supported yet.
 - `profile` accounts do not join the pool and do not get the lane's `skills`.
 - A session started by an alias in a lane folder asks you to approve the lane's MCP servers; the `approve` setting only reaches `laneswap run`.
-- agent-shim switches accounts when one hits its limit; laneswap does not watch usage itself.
+- agent-shim switches accounts when one hits its limit. laneswap only reads the usage agent-shim has stored (`laneswap usage`) and warns before the limit; it does not call Anthropic itself.
 
 ## Your data and your accounts
 
@@ -186,6 +186,7 @@ source: ~/laneswap-source
 lanesDir: lanes
 skillsDir: skills            # default
 stateDir: ~/.local/state/laneswap   # default
+usageWarnAt: 0.8             # default; warn when an account passes this share (0 to 1) of a limit
 agentShimBin: agent-shim     # default
 
 # Optional. Only needed to sync sessions between Macs.
@@ -273,6 +274,12 @@ Handoff
 - `laneswap handoff [--reason limit|manual] [--note <file>]` writes a Markdown handoff note for the lane that owns the current directory: the last task and answer of the newest Claude session, the git status, the diff and the recent commits. It goes to `<stateDir>/handoffs/<lane>/HANDOFF-<time>.md` and `HANDOFF-latest.md`, readable by you only, with API keys, tokens and passwords replaced by `[redacted]` (a fixed pattern list; it does not promise to find every secret). `--note` adds a text file of your own.
 - `laneswap pickup [--to claude|opencode] [--note <path>]` starts the agent with a prompt that tells it to read the latest note (or `--note`) and continue.
 - `laneswap handoff show [--cwd <dir>]` prints the sessions in a folder that stopped on a usage limit. `laneswap handoff read` is the SessionStart hook the plugin calls.
+
+Usage
+
+- `laneswap usage [--refresh] [--json]` prints one row per lane and account: 5-hour and 7-day usage, when each resets (local time) and how old the numbers are. It reads `agent-shim account show --json`, which holds the last numbers seen in the headers of responses that went through agent-shim, so it makes no network call. `--refresh` asks Anthropic for new ones; that endpoint is rate-limited, so use it only when you need it. `profile` accounts show `-`.
+- `laneswap usage check` is the UserPromptSubmit hook the plugin calls. When the session's agent-shim account is at `usageWarnAt` (default 80%) of its 5-hour or 7-day limit, it shows a warning once per session and window, and gives it to Claude as context. It ignores data older than 6 hours and stays silent for `profile` accounts. The warned windows are kept in `<stateDir>/usage-warned.json`.
+- The SessionStart hook also prints `laneswap: account <name>: 5h <n>%, 7d <m>%.` for an agent-shim account with data newer than 6 hours.
 
 ## Session sync
 
