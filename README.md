@@ -320,6 +320,7 @@ Usage
 - There is no periodic sync, and nothing runs when a session ends. The last turns of a session reach the bucket at the next session start on that Mac, or when you run `laneswap sessions sync`. Run it before you switch Macs. Periodic sync is an open gap: [issue 21](https://github.com/axiom-of-choice/agent-laneswap/issues/21).
 - Do not continue the same session on two Macs at the same time: it makes two branches of one transcript. Sync keeps both and never overwrites; `laneswap sessions switch <session-id>` shows them and picks the one Claude continues. Keep one session open on one Mac at a time.
 - If two Macs extend the same transcript, the branches are merged. `sessions switch` shows them and picks the one Claude continues.
+- Memory notes (`.md`) are not merged. If a note changed on both Macs since the last sync, the local file stays and the other Mac's version is saved next to it as `<name>.conflict-<device>-<time>.md`, for example `MEMORY.conflict-macbook-air-2026-12-02T18-00-32-123Z.md` (`<time>` is the UTC time of the sync with `:` and `.` turned into `-`; a `-2`, `-3` follows if the name exists). Conflict copies are never synced. Merge them by hand and delete the copy.
 
 ## Secrets
 
