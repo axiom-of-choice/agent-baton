@@ -12,6 +12,14 @@ The command is `baton`.
 
 The relay, the budget, the handoff and session sync are for Claude Code, between Claude accounts. opencode gets the same MCP servers, skills and instructions per client (`agents: [claude, opencode]`, `baton run --agent opencode`), with no accounts or failover. Moving a session from one agent to another (Claude Code to opencode or Codex) is not supported.
 
+## Your data and your accounts
+
+When a session moves to another account, the whole conversation goes to that account. The pool does this between the accounts of one client, and a subscription belongs to one client only. `baton run --account` and `baton resume --account` are not limited to the client's own accounts: they accept any agent-shim identity on the Mac.
+
+Each organization or workspace has its own data terms, for example a client's Team or Enterprise plan and a personal subscription. You decide which sessions and which context may move between accounts, especially when the data is confidential. baton does not check this.
+
+`baton sessions sync` uploads session transcripts, and memory notes, to the bucket you configure. They are encrypted with age.
+
 agent-shim keeps several Claude accounts side by side and switches between them. A subscription is an agent-shim identity that signs in with a Claude account.
 
 Each client folder gets its own profile: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the client that owns the current directory.
