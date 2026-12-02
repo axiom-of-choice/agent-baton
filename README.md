@@ -8,9 +8,22 @@ Pass the baton to the next agent: when one Claude account hits its usage limit, 
 
 The command is `laneswap`.
 
-## Scope
+## Supported agents
 
-The relay, the budget, the handoff and session sync are for Claude Code, between Claude accounts. opencode gets the same MCP servers, skills and instructions per lane (`agents: [claude, opencode]`, `laneswap run --agent opencode`), with no accounts or failover. Moving a session from one agent to another (Claude Code to opencode or Codex) is not supported.
+| Agent | Per-lane config (MCP, skills, instructions) | Account pool and failover | Budget | Handoff note | Session sync and resume |
+|---|---|---|---|---|---|
+| Claude Code | yes | yes | yes | yes | yes |
+| opencode | yes (`agents: [claude, opencode]`, `laneswap run --agent opencode`) | no | no | no | no |
+| Codex | no | no | no | no | no |
+
+## Current limits
+
+- Tested only on macOS.
+- Failover is between Claude accounts only.
+- A session cannot move from one agent to another (Claude Code to opencode or Codex).
+- `profile` accounts do not join the pool and do not get the lane's `skills`.
+- A session started by an alias in a lane folder asks you to approve the lane's MCP servers; the `approve` setting only reaches `laneswap run`.
+- agent-shim switches accounts when one hits its limit; laneswap does not watch usage itself.
 
 ## Your data and your accounts
 
