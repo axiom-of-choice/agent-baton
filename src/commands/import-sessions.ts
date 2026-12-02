@@ -2,17 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { identityDirectories } from "../handoff/hooks.js";
 import { projectDirName } from "../handoff/transcripts.js";
-import { resolveClient } from "../launch/resolve.js";
+import { resolveLane } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
-import { loadClients } from "./clients.js";
+import { loadLanes } from "./lanes.js";
 
 export type ImportRequest = {
   cwd: string;
   home: string;
   configPath: string;
   from: string;
-  client?: string;
+  lane?: string;
   dryRun: boolean;
   makeRunner: (bin: string) => Runner;
 };
@@ -52,19 +52,19 @@ const hasFiles = (dir: string): boolean => {
 };
 
 export async function importSessions(req: ImportRequest): Promise<ImportResult> {
-  const loaded = loadClients(req.configPath, req.home);
+  const loaded = loadLanes(req.configPath, req.home);
   if (!loaded.ok) return fail(`baton import-sessions: ${loaded.kind}: ${loaded.detail}`);
-  const { config, clients } = loaded;
+  const { config, lanes } = loaded;
 
-  const client = req.client
-    ? clients.find((c) => c.client === req.client)
-    : resolveClient(canonicalPath(req.cwd), clients.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
-  if (!client) {
-    return fail(req.client ? `baton import-sessions: unknown client ${req.client}` : `baton import-sessions: no client owns ${req.cwd}`);
+  const lane = req.lane
+    ? lanes.find((c) => c.lane === req.lane)
+    : resolveLane(canonicalPath(req.cwd), lanes.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
+  if (!lane) {
+    return fail(req.lane ? `baton import-sessions: unknown lane ${req.lane}` : `baton import-sessions: no lane owns ${req.cwd}`);
   }
 
   let dest: string | undefined;
-  const first = client.accounts[0];
+  const first = lane.accounts[0];
   if (first?.kind === "subscription") {
     try {
       dest = (await identityDirectories(req, config.agentShimBin)).get(first.identity);
@@ -73,10 +73,10 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
     }
     if (dest) dest = path.join(dest, "projects");
   } else {
-    const profile = client.accounts.find((a) => a.kind === "profile");
+    const profile = lane.accounts.find((a) => a.kind === "profile");
     if (profile?.kind === "profile") dest = path.join(profile.configDir, "projects");
   }
-  if (!dest) return fail(`baton import-sessions: no destination account for client ${client.client}`);
+  if (!dest) return fail(`baton import-sessions: no destination account for lane ${lane.lane}`);
 
   const srcProjects = path.join(req.from, "projects");
   let folders: string[];
@@ -86,8 +86,8 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
     return fail(`baton import-sessions: cannot read ${srcProjects}`);
   }
 
-  const dirs = [...new Set(client.dirs.map(canonicalPath))];
-  const slugs = [...new Set(client.dirs.flatMap((d) => [d, canonicalPath(d)]).map(projectDirName))];
+  const dirs = [...new Set(lane.dirs.map(canonicalPath))];
+  const slugs = [...new Set(lane.dirs.flatMap((d) => [d, canonicalPath(d)]).map(projectDirName))];
   const counts = { copied: 0, same: 0, conflict: 0, skipped: 0 };
   const lines: string[] = [];
   const memory: string[] = [];
@@ -101,7 +101,7 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
     } catch {
       continue;
     }
-    // A folder named exactly after a client dir is that dir, so it needs no session to confirm it.
+    // A folder named exactly after a lane dir is that dir, so it needs no session to confirm it.
     const exactDir = dirs.find((d) => projectDirName(d) === folder);
     let projectCwd: string | undefined;
     for (const name of names) {
@@ -141,7 +141,7 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
 
   const verb = req.dryRun ? "would copy" : "copied";
   lines.push(
-    `${verb} ${counts.copied}, same ${counts.same}, conflict ${counts.conflict}, skipped ${counts.skipped} (client ${client.client}, to ${dest})`,
+    `${verb} ${counts.copied}, same ${counts.same}, conflict ${counts.conflict}, skipped ${counts.skipped} (lane ${lane.lane}, to ${dest})`,
   );
   lines.push(...memory);
   return { lines, exitCode: 0 };

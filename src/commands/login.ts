@@ -57,7 +57,7 @@ export async function login(req: LoginRequest): Promise<{ lines: string[]; exitC
     const plan = compile(input);
     bin = input.config.agentShimBin;
     const seen = new Set<string>();
-    for (const c of plan.clients) {
+    for (const c of plan.lanes) {
       for (const a of c.accounts) {
         const t: Target =
           a.kind === "subscription"

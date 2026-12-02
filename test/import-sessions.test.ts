@@ -36,10 +36,10 @@ beforeEach(() => {
   state = join(root, "state");
   mkdirSync(proj);
   mkdirSync(state);
-  writeFileSync(join(root, "config.yaml"), `source: ${root}\nclientsDir: clients\nstateDir: ${state}\n`);
+  writeFileSync(join(root, "config.yaml"), `source: ${root}\nlanesDir: lanes\nstateDir: ${state}\n`);
   writeFileSync(
-    join(state, "clients.json"),
-    JSON.stringify([{ client: "alpha", dirs: [proj], accounts: [{ kind: "profile", configDir: newCfg }], agents: ["claude"] }]),
+    join(state, "lanes.json"),
+    JSON.stringify([{ lane: "alpha", dirs: [proj], accounts: [{ kind: "profile", configDir: newCfg }], agents: ["claude"] }]),
   );
 });
 
@@ -78,11 +78,11 @@ describe("import-sessions", () => {
     const sibling = `${proj}2`;
     put(oldCfg, projectDirName(sibling), "a.jsonl", session(sibling));
     const out = await req();
-    expect(out.lines).toEqual(["copied 0, same 0, conflict 0, skipped 0 (client alpha, to " + join(newCfg, "projects") + ")"]);
+    expect(out.lines).toEqual(["copied 0, same 0, conflict 0, skipped 0 (lane alpha, to " + join(newCfg, "projects") + ")"]);
     expect(existsSync(newCfg)).toBe(false);
   });
 
-  it("skips a transcript whose cwd is outside the client", async () => {
+  it("skips a transcript whose cwd is outside the lane", async () => {
     const f = projectDirName(proj);
     put(oldCfg, f, "a.jsonl", session(`${proj}2`));
     const out = await req();
@@ -101,28 +101,28 @@ describe("import-sessions", () => {
     expect(readdirSync(join(newCfg, "projects", f))).toEqual(["a.jsonl"]);
   });
 
-  it("uses the first identity directory for a subscription client", async () => {
+  it("uses the first identity directory for a subscription lane", async () => {
     const idDir = join(root, "ident");
     writeFileSync(
-      join(state, "clients.json"),
-      JSON.stringify([{ client: "alpha", dirs: [proj], accounts: [{ kind: "subscription", identity: "i1" }], agents: ["claude"] }]),
+      join(state, "lanes.json"),
+      JSON.stringify([{ lane: "alpha", dirs: [proj], accounts: [{ kind: "subscription", identity: "i1" }], agents: ["claude"] }]),
     );
     const f = projectDirName(proj);
     put(oldCfg, f, "a.jsonl", session(proj));
     const runner = fakeRunner({
       "identity list --json": { code: 0, stdout: JSON.stringify([{ name: "i1", directory: idDir }]), stderr: "" },
     });
-    const out = await req({ client: "alpha", makeRunner: () => runner });
+    const out = await req({ lane: "alpha", makeRunner: () => runner });
     expect(out.exitCode).toBe(0);
     expect(existsSync(join(idDir, "projects", f, "a.jsonl"))).toBe(true);
   });
 
-  it("fails for an unknown client", async () => {
-    const out = await req({ client: "nope" });
+  it("fails for an unknown lane", async () => {
+    const out = await req({ lane: "nope" });
     expect(out.exitCode).toBe(1);
   });
 
-  it("names a memory folder named exactly after the client dir even without sessions", async () => {
+  it("names a memory folder named exactly after the lane dir even without sessions", async () => {
     const f = projectDirName(proj);
     mkdirSync(join(oldCfg, "projects", f, "memory"), { recursive: true });
     writeFileSync(join(oldCfg, "projects", f, "memory", "x.md"), "x");

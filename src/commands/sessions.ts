@@ -11,7 +11,7 @@ import { identityDirectories } from "../handoff/hooks.js";
 import type { Runner } from "../shim/runner.js";
 import { accountNames, deviceLabel, inWorktree, type Listed, listSessions, readLaunches } from "../sessions/list.js";
 import { liveSessions, pidAlive } from "../sessions/live.js";
-import { loadClients } from "./clients.js";
+import { loadLanes } from "./lanes.js";
 import { resolveConfigPath } from "./sync.js";
 import { realIsTTY } from "../terminal.js";
 
@@ -66,11 +66,11 @@ const msg = (err: unknown): string => (err instanceof Error ? err.message : Stri
 type LocalRoot = Root & { link: string; missing: boolean };
 function collectRoots(
   home: string,
-  clients: { accounts: { kind: string; configDir?: string }[] }[],
+  lanes: { accounts: { kind: string; configDir?: string }[] }[],
   createMissing: boolean,
 ): LocalRoot[] {
   const dirs = [path.join(home, ".claude")];
-  for (const c of clients) {
+  for (const c of lanes) {
     for (const a of c.accounts) if (a.kind === "profile" && a.configDir) dirs.push(a.configDir);
   }
   const seen = new Set<string>();
@@ -216,22 +216,22 @@ export function sessionLines(list: Listed[], home: string, thisDevice: string): 
 // Projects folders of every agent-shim identity and every profile account.
 export async function sessionRoots(
   config: { agentShimBin: string },
-  clients: { accounts: { kind: string; configDir?: string }[] }[],
+  lanes: { accounts: { kind: string; configDir?: string }[] }[],
   makeRunner: (bin: string) => Runner,
 ): Promise<{ roots: string[]; identities: Map<string, string> }> {
   const identities = await identityDirectories({ makeRunner }, config.agentShimBin);
   const dirs = [...identities.values()];
-  for (const c of clients) for (const a of c.accounts) if (a.kind === "profile" && a.configDir) dirs.push(a.configDir);
+  for (const c of lanes) for (const a of c.accounts) if (a.kind === "profile" && a.configDir) dirs.push(a.configDir);
   return { roots: dirs.map((d) => path.join(d, "projects")), identities };
 }
 
 export async function collectListed(
   req: Pick<SessionsRequest, "home" | "env" | "makeRunner" | "now" | "days" | "isAlive">,
   config: { agentShimBin: string },
-  clients: { accounts: { kind: string; configDir?: string }[] }[],
+  lanes: { accounts: { kind: string; configDir?: string }[] }[],
   stateDir: string,
 ): Promise<Listed[]> {
-  const { roots, identities } = await sessionRoots(config, clients, req.makeRunner ?? realRunner);
+  const { roots, identities } = await sessionRoots(config, lanes, req.makeRunner ?? realRunner);
   const nowMs = (req.now ?? (() => new Date()))().getTime();
   // Identity projects folders are all symlinks to ~/.claude/projects, so they say nothing about the account.
   const identityRoots = new Set([...identities.values()].map((d) => path.join(d, "projects")));
@@ -246,7 +246,7 @@ export async function collectListed(
   const thisDevice = deviceName(req.env);
   const devices = readDeviceCache(stateDir);
   // A listed file sits under the realpath of a synced root; its rel is <profile>/<path under projects>.
-  const synced = collectRoots(req.home, clients, false);
+  const synced = collectRoots(req.home, lanes, false);
   const withDevices = (l: Listed): Listed => {
     const root = synced.find((r) => l.file.startsWith(`${r.dir}${path.sep}`));
     const info = root && devices.get(`${root.profile}/${path.relative(root.dir, l.file).split(path.sep).join("/")}`);
@@ -264,12 +264,12 @@ export async function collectListed(
 async function listCommand(
   req: SessionsRequest,
   config: { agentShimBin: string },
-  clients: { accounts: { kind: string; configDir?: string }[] }[],
+  lanes: { accounts: { kind: string; configDir?: string }[] }[],
   stateDir: string,
 ): Promise<SessionsResult> {
   let all: Listed[];
   try {
-    all = await collectListed(req, config, clients, stateDir);
+    all = await collectListed(req, config, lanes, stateDir);
   } catch (err) {
     return fail(msg(err));
   }
@@ -396,7 +396,7 @@ async function forgetCommand(
 
 async function runLocked(req: SessionsRequest): Promise<SessionsResult> {
   if (req.sub !== "sync" || req.dryRun) return runSessionsUnlocked(req);
-  const loaded = loadClients(resolveConfigPath(req.configPath, req.env, req.home), req.home);
+  const loaded = loadLanes(resolveConfigPath(req.configPath, req.env, req.home), req.home);
   if (!loaded.ok || (loaded.config.sessions?.mode ?? "bucket") === "syncthing") return runSessionsUnlocked(req);
   let lock: ReturnType<typeof takeLock>;
   try {
@@ -417,9 +417,9 @@ async function runLocked(req: SessionsRequest): Promise<SessionsResult> {
 
 async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult> {
   const configPath = resolveConfigPath(req.configPath, req.env, req.home);
-  const loaded = loadClients(configPath, req.home);
+  const loaded = loadLanes(configPath, req.home);
   if (!loaded.ok) return fail(`${loaded.kind}: ${loaded.path}: ${loaded.detail.split("\n")[0]}`);
-  const { config, stateDir, clients } = loaded;
+  const { config, stateDir, lanes } = loaded;
   const sessions = config.sessions;
   const mode = sessions?.mode ?? "bucket";
   const source = resolvePath(config.source, { home: req.home, source: req.home });
@@ -431,7 +431,7 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
   }
 
   const bucket = sessions?.bucket;
-  const roots = collectRoots(req.home, clients, req.sub === "sync");
+  const roots = collectRoots(req.home, lanes, req.sub === "sync");
 
   if (req.sub === "syncthing-setup") {
     if (mode !== "syncthing") return fail("sessions mode is bucket; set sessions.mode to syncthing in the config first");
@@ -449,7 +449,7 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
     return out;
   }
 
-  if (req.sub === "list") return listCommand(req, config, clients, stateDir);
+  if (req.sub === "list") return listCommand(req, config, lanes, stateDir);
 
   if (req.sub === "switch") return switchSession(roots, req.sessionId ?? "", req.to, req.root);
 

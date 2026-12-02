@@ -14,12 +14,12 @@ npm run typecheck
 ## Layout of `src/`
 
 - `cli.ts`: the `baton` command and its options.
-- `commands/`: one file per command group (`sync` and `check`, `login`, `account`, `run` and `which`, `resume`, `sessions`, `import-sessions`, `instructions`), plus config and manifest loading in `clients.ts`.
-- `manifest/`: the config and client manifest schemas (zod) and their loading.
+- `commands/`: one file per command group (`sync` and `check`, `login`, `account`, `run` and `which`, `resume`, `sessions`, `import-sessions`, `instructions`), plus config and manifest loading in `lanes.ts`.
+- `manifest/`: the config and lane manifest schemas (zod) and their loading.
 - `compile/`: turns manifests into a plan of file operations and agent-shim operations, and validates it.
 - `apply/`: writes the plan's files; it never overwrites a file baton did not generate.
 - `shim/`: runs agent-shim (`runner.ts`) and brings its identities, profiles, rules and pools to the plan (`sync.ts`).
-- `launch/`: finds the client that owns a folder, chooses the account, builds the command `run` executes.
+- `launch/`: finds the lane that owns a folder, chooses the account, builds the command `run` executes.
 - `budget/`: reads a profile's transcripts to add up today's and this month's spend.
 - `handoff/`: finds sessions that stopped on a usage limit; the SessionStart hook prints them.
 - `sessions/`: session listing, encryption, merge and sync through the bucket or Syncthing.
@@ -43,7 +43,7 @@ unset CLAUDE_CONFIG_DIR
 export BATON_CONFIG=$T/config.yaml     # or pass --config <path> to each command
 ```
 
-Write `$T/config.yaml` and a client manifest as in the README Quickstart, with absolute paths under `$T`, then run `baton check`. Do not run `baton login` in this setup; it opens the browser.
+Write `$T/config.yaml` and a lane manifest as in the README Quickstart, with absolute paths under `$T`, then run `baton check`. Do not run `baton login` in this setup; it opens the browser.
 
 To install from a clone, run `npm install && npm run build && npm link`, then install the plugin as in the README.
 

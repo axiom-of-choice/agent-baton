@@ -1,4 +1,4 @@
-client: alpha
+lane: alpha
 dirs: [~/alpha]
 mcp:
   file: ~/mcp/alpha.mcp.json

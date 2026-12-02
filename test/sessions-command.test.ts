@@ -16,9 +16,9 @@ const put = (p: string, s: string) => {
   writeFileSync(p, s);
 };
 
-function writeConfig(sessionsYaml: string, clients: unknown[] = []) {
-  put(cfg, `source: ${home}\nclientsDir: clients\nstateDir: ${state}\n${sessionsYaml}`);
-  put(path.join(state, "clients.json"), JSON.stringify(clients));
+function writeConfig(sessionsYaml: string, lanes: unknown[] = []) {
+  put(cfg, `source: ${home}\nlanesDir: lanes\nstateDir: ${state}\n${sessionsYaml}`);
+  put(path.join(state, "lanes.json"), JSON.stringify(lanes));
 }
 const BUCKET = `sessions:\n  mode: bucket\n  bucket:\n    endpoint: https://x.example.com\n    name: b\n    credentialsFile: ${"${H}"}/creds\n    keyFile: ${"${H}"}/sessions.key\n`;
 const bucketYaml = () => BUCKET.replaceAll("${H}", home);
@@ -109,23 +109,23 @@ describe("sync", () => {
 
   it("syncs two profiles (deduped, existing only) through the injected store", async () => {
     const gcp = path.join(home, ".claude-gcp");
-    const clients = [
-      { client: "c", dirs: [], agents: ["claude"], accounts: [
+    const lanes = [
+      { lane: "c", dirs: [], agents: ["claude"], accounts: [
         { kind: "profile", configDir: gcp },
         { kind: "profile", configDir: path.join(home, ".claude") },
         { kind: "profile", configDir: path.join(home, ".claude-missing") },
         { kind: "subscription", identity: "x" },
       ] },
     ];
-    writeConfig(bucketYaml(), clients);
+    writeConfig(bucketYaml(), lanes);
     writeCreds();
     await run("init");
     put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
     put(path.join(gcp, "projects", "p2", "b.jsonl"), "two\n");
     // a symlinked alias of an existing root must be deduped by realpath
     symlinkSync(path.join(home, ".claude"), path.join(home, ".claude-alias"));
-    clients[0]!.accounts.push({ kind: "profile", configDir: path.join(home, ".claude-alias") } as never);
-    writeConfig(bucketYaml(), clients);
+    lanes[0]!.accounts.push({ kind: "profile", configDir: path.join(home, ".claude-alias") } as never);
+    writeConfig(bucketYaml(), lanes);
 
     const store = memoryStore();
     const r = await run("sync", {}, store);

@@ -2,18 +2,18 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/compile/compile.js";
 import type { CompileInput } from "../src/compile/types.js";
-import { ClientSchema, ConfigSchema } from "../src/manifest/schema.js";
+import { LaneSchema, ConfigSchema } from "../src/manifest/schema.js";
 
 const config = ConfigSchema.parse({
   source: "/h/src",
-  clientsDir: "clients",
+  lanesDir: "lanes",
   stateDir: "/h/state",
 });
 
-function input(clients: unknown[], extra: Partial<CompileInput> = {}): CompileInput {
+function input(lanes: unknown[], extra: Partial<CompileInput> = {}): CompileInput {
   return {
     config,
-    clients: clients.map((c) => ClientSchema.parse(c)),
+    lanes: lanes.map((c) => LaneSchema.parse(c)),
     home: "/h",
     device: "laptop",
     skillsAvailable: ["a", "b"],
@@ -22,13 +22,13 @@ function input(clients: unknown[], extra: Partial<CompileInput> = {}): CompileIn
   };
 }
 
-const minimal = { client: "acme", dirs: ["/w/acme"], accounts: [{ subscription: "acme" }] };
+const minimal = { lane: "acme", dirs: ["/w/acme"], accounts: [{ subscription: "acme" }] };
 
 describe("compile", () => {
-  it("minimal client with one subscription", () => {
+  it("minimal lane with one subscription", () => {
     const plan = compile(input([minimal]));
     expect(plan.files).toEqual([
-      { kind: "write", path: "/h/state/clients.json", content: expect.any(String) },
+      { kind: "write", path: "/h/state/lanes.json", content: expect.any(String) },
     ]);
     expect(plan.shim).toEqual([
       { kind: "profile", name: "baton-acme", categories: ["history=true"], entries: [] },
@@ -66,7 +66,7 @@ describe("compile", () => {
   it("profile-only account yields no shim ops and no pool", () => {
     const plan = compile(input([{ ...minimal, accounts: [{ profile: "~/.claude-gcp" }] }]));
     expect(plan.shim).toEqual([]);
-    expect(plan.clients[0]).not.toHaveProperty("pool");
+    expect(plan.lanes[0]).not.toHaveProperty("pool");
     const json = JSON.parse((plan.files.at(-1) as { content: string }).content);
     expect(json[0]).not.toHaveProperty("pool");
     expect(json[0].accounts).toEqual([{ kind: "profile", configDir: "/h/.claude-gcp" }]);
@@ -76,14 +76,14 @@ describe("compile", () => {
     const plan = compile(
       input([{ ...minimal, accounts: [{ profile: "~/.claude-gcp", budget: { dailyUsd: 20, monthlyUsd: 200 } }] }]),
     );
-    expect(plan.clients[0]?.accounts).toEqual([
+    expect(plan.lanes[0]?.accounts).toEqual([
       { kind: "profile", configDir: "/h/.claude-gcp", budget: { dailyUsd: 20, monthlyUsd: 200 } },
     ]);
   });
 
   it("profile without budget has no budget key", () => {
     const plan = compile(input([{ ...minimal, accounts: [{ profile: "~/.claude-gcp" }] }]));
-    expect(plan.clients[0]?.accounts[0]).not.toHaveProperty("budget");
+    expect(plan.lanes[0]?.accounts[0]).not.toHaveProperty("budget");
   });
 
   it("compact sets compactAt", () => {
@@ -120,7 +120,7 @@ describe("compile", () => {
       "utf8",
     );
     expect(w && w.kind === "write" ? w.content : undefined).toBe(expected);
-    expect(plan.clients[0]?.opencodeConfig).toBe("/h/state/acme/opencode.json");
+    expect(plan.lanes[0]?.opencodeConfig).toBe("/h/state/acme/opencode.json");
   });
 
   it("snapshot of the example manifest", () => {
@@ -128,7 +128,7 @@ describe("compile", () => {
       input(
         [
           {
-            client: "alpha",
+            lane: "alpha",
             dirs: ["~/alpha"],
             instructions: ["instructions/alpha-CLAUDE.md"],
             skills: "all",
@@ -153,11 +153,11 @@ describe("compile", () => {
   it("devices replaces dirs only for its own device", () => {
     const c = { ...minimal, instructions: ["/i.md"], devices: { laptop: { dirs: ["/l/acme"] } } };
     const onLaptop = compile(input([c]));
-    expect(onLaptop.clients[0]!.dirs).toEqual(["/l/acme"]);
+    expect(onLaptop.lanes[0]!.dirs).toEqual(["/l/acme"]);
     expect(onLaptop.files).toContainEqual({ kind: "symlink", path: "/l/acme/CLAUDE.md", target: "/h/state/acme/CLAUDE.md" });
     expect(onLaptop.shim).toContainEqual({ kind: "rule", path: "/l/acme", profile: "baton-acme" });
     expect(JSON.parse((onLaptop.files.at(-1) as { content: string }).content)[0].dirs).toEqual(["/l/acme"]);
     const elsewhere = compile(input([c], { device: "desktop" }));
-    expect(elsewhere.clients[0]!.dirs).toEqual(["/w/acme"]);
+    expect(elsewhere.lanes[0]!.dirs).toEqual(["/w/acme"]);
   });
 });

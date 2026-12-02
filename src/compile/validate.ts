@@ -1,6 +1,6 @@
 import path from "node:path";
 import { resolvePath } from "../paths.js";
-import type { Client } from "../manifest/schema.js";
+import type { Lane } from "../manifest/schema.js";
 import type { CompileInput } from "./types.js";
 
 export class CompileError extends Error {
@@ -10,11 +10,11 @@ export class CompileError extends Error {
   }
 }
 
-export function clientDirs(c: Client, device: string): string[] {
+export function laneDirs(c: Lane, device: string): string[] {
   return c.devices?.[device]?.dirs ?? c.dirs;
 }
 
-export type ValidateInput = CompileInput & { clientFiles?: Record<string, string> };
+export type ValidateInput = CompileInput & { laneFiles?: Record<string, string> };
 
 function overlaps(a: string, b: string): boolean {
   if (a === b) return true;
@@ -22,16 +22,16 @@ function overlaps(a: string, b: string): boolean {
 }
 
 export function validate(input: ValidateInput): void {
-  const { config, home, device, skillsAvailable, mcpFiles, clientFiles } = input;
+  const { config, home, device, skillsAvailable, mcpFiles, laneFiles } = input;
   const ctx = { home, source: resolvePath(config.source, { home, source: home }) };
-  const clients = [...input.clients].sort((a, b) => a.client.localeCompare(b.client));
+  const lanes = [...input.lanes].sort((a, b) => a.lane.localeCompare(b.lane));
   const problems: string[] = [];
 
-  for (const c of clients) {
+  for (const c of lanes) {
     if (c.skills !== "all") {
       for (const s of c.skills) {
         if (!skillsAvailable.includes(s)) {
-          problems.push(`client "${c.client}": skill "${s}" not found in skillsDir`);
+          problems.push(`lane "${c.lane}": skill "${s}" not found in skillsDir`);
         }
       }
     }
@@ -39,28 +39,28 @@ export function validate(input: ValidateInput): void {
       const file = resolvePath(c.mcp.file, ctx);
       const loaded = mcpFiles[file];
       if (!loaded) {
-        problems.push(`client "${c.client}": mcp file ${file} not loaded`);
+        problems.push(`lane "${c.lane}": mcp file ${file} not loaded`);
       } else if (c.mcp.approve !== "all") {
         for (const s of c.mcp.approve) {
           if (!(s in loaded.mcpServers)) {
-            problems.push(`client "${c.client}": mcp approve "${s}" not in ${file}`);
+            problems.push(`lane "${c.lane}": mcp approve "${s}" not in ${file}`);
           }
         }
       }
     }
-    const fileName = clientFiles?.[c.client];
-    if (fileName !== undefined && fileName !== `${c.client}.yaml`) {
-      problems.push(`client "${c.client}": file name must be ${c.client}.yaml`);
+    const fileName = laneFiles?.[c.lane];
+    if (fileName !== undefined && fileName !== `${c.lane}.yaml`) {
+      problems.push(`lane "${c.lane}": file name must be ${c.lane}.yaml`);
     }
   }
 
-  for (let i = 0; i < clients.length; i++) {
-    for (let j = i + 1; j < clients.length; j++) {
-      const c1 = clients[i]!;
-      const c2 = clients[j]!;
-      for (const d1 of clientDirs(c1, device).map((d) => resolvePath(d, ctx))) {
-        if (clientDirs(c2, device).some((d2) => overlaps(d1, resolvePath(d2, ctx)))) {
-          problems.push(`dir "${d1}" is claimed by "${c1.client}" and "${c2.client}"`);
+  for (let i = 0; i < lanes.length; i++) {
+    for (let j = i + 1; j < lanes.length; j++) {
+      const c1 = lanes[i]!;
+      const c2 = lanes[j]!;
+      for (const d1 of laneDirs(c1, device).map((d) => resolvePath(d, ctx))) {
+        if (laneDirs(c2, device).some((d2) => overlaps(d1, resolvePath(d2, ctx)))) {
+          problems.push(`dir "${d1}" is claimed by "${c1.lane}" and "${c2.lane}"`);
         }
       }
     }
@@ -68,15 +68,15 @@ export function validate(input: ValidateInput): void {
 
   const owners = new Map<string, string>();
   const reported = new Set<string>();
-  for (const c of clients) {
+  for (const c of lanes) {
     for (const a of c.accounts) {
       if (!("subscription" in a)) continue;
       const first = owners.get(a.subscription);
-      if (first === undefined) owners.set(a.subscription, c.client);
-      else if (first !== c.client && !reported.has(a.subscription)) {
+      if (first === undefined) owners.set(a.subscription, c.lane);
+      else if (first !== c.lane && !reported.has(a.subscription)) {
         reported.add(a.subscription);
         problems.push(
-          `identity "${a.subscription}" is used by "${first}" and "${c.client}"; v1 allows one client per account`,
+          `identity "${a.subscription}" is used by "${first}" and "${c.lane}"; v1 allows one lane per account`,
         );
       }
     }

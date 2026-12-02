@@ -1,8 +1,8 @@
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { loadClients } from "../commands/clients.js";
-import { resolveClient } from "../launch/resolve.js";
+import { loadLanes } from "../commands/lanes.js";
+import { resolveLane } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
 import { accountNames, recordLaunch } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
@@ -47,29 +47,29 @@ export async function identityDirectories(io: Pick<HookIo, "makeRunner">, bin: s
   return out;
 }
 
-// Stopped sessions of the folder's client, newest first. Missing config or clients.json means none.
+// Stopped sessions of the folder's lane, newest first. Missing config or lanes.json means none.
 export async function stoppedForFolder(
   io: HookIo,
   cwdIn: string,
   excludeSessionId?: string,
 ): Promise<StoppedSession[]> {
-  const loaded = loadClients(io.configPath, io.home);
+  const loaded = loadLanes(io.configPath, io.home);
   if (!loaded.ok) {
-    if (loaded.kind === "config-missing" || loaded.kind === "clients-missing") return [];
+    if (loaded.kind === "config-missing" || loaded.kind === "lanes-missing") return [];
     throw new Error(loaded.kind === "config-invalid" ? `invalid config ${loaded.path}: ${loaded.detail}` : loaded.detail);
   }
-  const { config, clients } = loaded;
+  const { config, lanes } = loaded;
 
   const cwd = canonicalPath(cwdIn);
-  const client = resolveClient(cwd, clients.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
-  if (!client) return [];
+  const lane = resolveLane(cwd, lanes.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
+  if (!lane) return [];
 
   const configDirs: string[] = [];
-  for (const a of client.accounts) if (a.kind === "profile") configDirs.push(a.configDir);
-  if (client.accounts.some((a) => a.kind === "subscription")) {
+  for (const a of lane.accounts) if (a.kind === "profile") configDirs.push(a.configDir);
+  if (lane.accounts.some((a) => a.kind === "subscription")) {
     try {
       const dirs = await identityDirectories(io, config.agentShimBin);
-      for (const a of client.accounts) {
+      for (const a of lane.accounts) {
         const dir = a.kind === "subscription" ? dirs.get(a.identity) : undefined;
         if (dir) configDirs.push(dir);
       }
@@ -89,9 +89,9 @@ export async function stoppedForFolder(
 // Detached `baton sessions sync` in bucket mode, output appended to sessions-sync.log. Never waits.
 export function startBackgroundSessionSync(io: HookIo): void {
   try {
-    const loaded = loadClients(io.configPath, io.home);
+    const loaded = loadLanes(io.configPath, io.home);
     if (!loaded.ok) {
-      if (loaded.kind !== "config-missing" && loaded.kind !== "clients-missing") {
+      if (loaded.kind !== "config-missing" && loaded.kind !== "lanes-missing") {
         io.stderr(`baton handoff read: sessions sync not started: ${loaded.detail}\n`);
       }
       return;
@@ -169,7 +169,7 @@ export function currentAccount(io: Pick<HookIo, "env" | "home">): string {
 function recordSessionAccount(io: HookIo, payload: any): void {
   try {
     if (typeof payload?.session_id !== "string" || payload.session_id === "") return;
-    const loaded = loadClients(io.configPath, io.home);
+    const loaded = loadLanes(io.configPath, io.home);
     if (!loaded.ok) return;
     recordLaunch(path.join(loaded.stateDir, "launches.jsonl"), {
       sessionId: payload.session_id,

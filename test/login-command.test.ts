@@ -33,16 +33,16 @@ const homes: string[] = [];
 function makeHome(accounts: string[], extraConfig = ""): string {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-login-"));
   homes.push(home);
-  fs.mkdirSync(path.join(home, "src", "clients"), { recursive: true });
+  fs.mkdirSync(path.join(home, "src", "lanes"), { recursive: true });
   fs.mkdirSync(path.join(home, "src", "skills"), { recursive: true });
   fs.mkdirSync(path.join(home, "proj"), { recursive: true });
   fs.writeFileSync(
     path.join(home, "config.yaml"),
-    `source: ~/src\nclientsDir: clients\nskillsDir: skills\nstateDir: ~/state\n${extraConfig}`,
+    `source: ~/src\nlanesDir: lanes\nskillsDir: skills\nstateDir: ~/state\n${extraConfig}`,
   );
   fs.writeFileSync(
-    path.join(home, "src", "clients", "alpha.yaml"),
-    `client: alpha\ndirs:\n  - ~/proj\naccounts:\n${accounts.map((a) => `  - ${a}`).join("\n")}\n`,
+    path.join(home, "src", "lanes", "alpha.yaml"),
+    `lane: alpha\ndirs:\n  - ~/proj\naccounts:\n${accounts.map((a) => `  - ${a}`).join("\n")}\n`,
   );
   return home;
 }
@@ -237,7 +237,7 @@ describe("login edge cases", () => {
 
   it("returns exit 2 with [invalid] lines on a compile error", async () => {
     const home = makeHome(["subscription: one"]);
-    fs.writeFileSync(path.join(home, "src", "clients", "beta.yaml"), "client: alpha\ndirs:\n  - ~/proj\naccounts:\n  - subscription: x\n");
+    fs.writeFileSync(path.join(home, "src", "lanes", "beta.yaml"), "lane: alpha\ndirs:\n  - ~/proj\naccounts:\n  - subscription: x\n");
     const out = await login({ configPath: cfg(home), home, makeRunner: () => fakeRunner({}), spawner: fakeSpawner() });
     expect(out.exitCode).toBe(2);
     expect(out.lines.every((l) => l.startsWith("[invalid]"))).toBe(true);

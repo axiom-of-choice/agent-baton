@@ -19,10 +19,10 @@ beforeEach(() => {
   stateDir = path.join(home, "state");
   fs.mkdirSync(proj, { recursive: true });
   fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(path.join(home, "config.yaml"), "source: ~/src\nclientsDir: clients\nskillsDir: skills\nstateDir: ~/state\n");
+  fs.writeFileSync(path.join(home, "config.yaml"), "source: ~/src\nlanesDir: lanes\nskillsDir: skills\nstateDir: ~/state\n");
   fs.writeFileSync(
-    path.join(stateDir, "clients.json"),
-    JSON.stringify([{ client: "alpha", dirs: [path.join(home, "alpha")], accounts: [{ kind: "subscription", identity: "alpha" }], agents: ["claude"] }]),
+    path.join(stateDir, "lanes.json"),
+    JSON.stringify([{ lane: "alpha", dirs: [path.join(home, "alpha")], accounts: [{ kind: "subscription", identity: "alpha" }], agents: ["claude"] }]),
   );
   for (const n of ["bravo", "alpha"]) fs.mkdirSync(path.join(home, "ids", n), { recursive: true });
   fs.writeFileSync(path.join(home, "ids", "bravo", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-bravo" } }));

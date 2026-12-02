@@ -2,27 +2,27 @@
 
 # agent-baton
 
-Pass the baton to the next agent: when one Claude account hits its usage limit, your Claude Code session moves on to the next. Per-client accounts, MCP servers and skills. Built on [agent-shim](https://github.com/ExaDev/agent-shim).
+Pass the baton to the next agent: when one Claude account hits its usage limit, your Claude Code session moves on to the next. Per-folder accounts, MCP servers and skills. Built on [agent-shim](https://github.com/ExaDev/agent-shim).
 
-![Relay: client folder, baton run, alpha-main hits its usage limit and passes the baton to alpha-second, then the ~/.claude-api profile when the pool is out](assets/relay.svg)
+![Relay: lane folder, baton run, alpha-main hits its usage limit and passes the baton to alpha-second, then the ~/.claude-api profile when the pool is out](assets/relay.svg)
 
 The command is `baton`.
 
 ## Scope
 
-The relay, the budget, the handoff and session sync are for Claude Code, between Claude accounts. opencode gets the same MCP servers, skills and instructions per client (`agents: [claude, opencode]`, `baton run --agent opencode`), with no accounts or failover. Moving a session from one agent to another (Claude Code to opencode or Codex) is not supported.
+The relay, the budget, the handoff and session sync are for Claude Code, between Claude accounts. opencode gets the same MCP servers, skills and instructions per lane (`agents: [claude, opencode]`, `baton run --agent opencode`), with no accounts or failover. Moving a session from one agent to another (Claude Code to opencode or Codex) is not supported.
 
 ## Your data and your accounts
 
-When a session moves to another account, the whole conversation goes to that account. The pool does this between the accounts of one client, and a subscription belongs to one client only. `baton run --account` and `baton resume --account` are not limited to the client's own accounts: they accept any agent-shim identity on the Mac.
+When a session moves to another account, the whole conversation goes to that account. The pool does this between the accounts of one lane, and a subscription belongs to one lane only. `baton run --account` and `baton resume --account` are not limited to the lane's own accounts: they accept any agent-shim identity on the Mac.
 
-Each organization or workspace has its own data terms, for example a client's Team or Enterprise plan and a personal subscription. You decide which sessions and which context may move between accounts, especially when the data is confidential. baton does not check this.
+Each organization or workspace has its own data terms, for example a lane's Team or Enterprise plan and a personal subscription. You decide which sessions and which context may move between accounts, especially when the data is confidential. baton does not check this.
 
 `baton sessions sync` uploads session transcripts, and memory notes, to the bucket you configure. They are encrypted with age.
 
 agent-shim keeps several Claude accounts side by side and switches between them. A subscription is an agent-shim identity that signs in with a Claude account.
 
-Each client folder gets its own profile: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the client that owns the current directory.
+Each lane folder gets its own profile: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the lane that owns the current directory.
 
 - Account failover for Claude Code: subscriptions form an agent-shim pool, and agent-shim switches between them when one hits its limit. When every subscription is out, `baton run` asks which account to use. It lists the `profile` accounts with today's and this month's spend against their budget. `--account` skips the question.
 - Budget: accounts billed by API (`profile`) can have a daily and monthly USD limit.
@@ -30,7 +30,7 @@ Each client folder gets its own profile: account, MCP servers, skills and instru
 - Session sync between Macs, encrypted, through an S3-compatible bucket (Cloudflare R2) or Syncthing.
 - Browse Claude Code sessions of every profile and resume any of them with any account.
 
-Switching accounts has a cost. The prompt cache belongs to one account, so the account that takes over reads the whole conversation again without it. The first turn after a switch is billed (or counted against the subscription limit) as fresh input for the full history. The longer the session, the more a switch costs. Set `compact` in the client manifest (1 to 99) to compact the session when the account reaches that percent of its quota, which leaves less history to read again. The same applies when you `baton resume` a session with a different account.
+Switching accounts has a cost. The prompt cache belongs to one account, so the account that takes over reads the whole conversation again without it. The first turn after a switch is billed (or counted against the subscription limit) as fresh input for the full history. The longer the session, the more a switch costs. Set `compact` in the lane manifest (1 to 99) to compact the session when the account reaches that percent of its quota, which leaves less history to read again. The same applies when you `baton resume` a session with a different account.
 
 ## Requirements
 
@@ -41,7 +41,7 @@ Switching accounts has a cost. The prompt cache belongs to one account, so the a
 
 ## Quickstart
 
-From nothing to `baton run` for one client with one subscription. Replace `alpha` and `alpha-main` with your own names. A coding agent can do the setup for you: once the plugin is installed, Claude Code has it as the `baton:setup` skill.
+From nothing to `baton run` for one lane with one subscription. Replace `alpha` and `alpha-main` with your own names. A coding agent can do the setup for you: once the plugin is installed, Claude Code has it as the `baton:setup` skill.
 
 1. Install agent-shim and baton, then the Claude Code plugin.
 
@@ -57,13 +57,13 @@ From nothing to `baton run` for one client with one subscription. Replace `alpha
 2. Write the config.
 
    ```sh
-   mkdir -p ~/.config/baton ~/baton-source/clients ~/work/alpha
+   mkdir -p ~/.config/baton ~/baton-source/lanes ~/work/alpha
    cat > ~/.config/baton/config.yaml <<'YAML'
    source: ~/baton-source
-   clientsDir: clients
+   lanesDir: lanes
    YAML
-   cat > ~/baton-source/clients/alpha.yaml <<'YAML'
-   client: alpha
+   cat > ~/baton-source/lanes/alpha.yaml <<'YAML'
+   lane: alpha
    dirs:
      - ~/work/alpha
    accounts:
@@ -110,7 +110,7 @@ From nothing to `baton run` for one client with one subscription. Replace `alpha
    baton which
    ```
 
-   You see `client: alpha` and `account: subscription alpha-main`, then the command.
+   You see `lane: alpha` and `account: subscription alpha-main`, then the command.
 
 8. Launch.
 
@@ -122,14 +122,14 @@ From nothing to `baton run` for one client with one subscription. Replace `alpha
 
 ### Add a fallback account
 
-Add a second subscription from the client folder (or pass `--client alpha`):
+Add a second subscription from the lane folder (or pass `--lane alpha`):
 
 ```sh
 cd ~/work/alpha
 baton account add alpha-second
 ```
 
-It appends the subscription to `~/baton-source/clients/alpha.yaml`, adds the agent-shim identity and opens the browser to sign in. If it worked, you see `[added] subscription alpha-second to client alpha`, then `[added] identity alpha-second` and `[logged in] alpha-second`, then `run "baton sync" to apply`. `baton account add alpha-second --dry-run` prints only the first line and changes nothing.
+It appends the subscription to `~/baton-source/lanes/alpha.yaml`, adds the agent-shim identity and opens the browser to sign in. If it worked, you see `[added] subscription alpha-second to lane alpha`, then `[added] identity alpha-second` and `[logged in] alpha-second`, then `run "baton sync" to apply`. `baton account add alpha-second --dry-run` prints only the first line and changes nothing.
 
 Then `baton sync` and `baton check`. The subscriptions form an agent-shim pool: when `alpha-main` hits its limit, agent-shim moves to `alpha-second`.
 
@@ -147,13 +147,17 @@ accounts:
 
 `~/.claude-api` is a Claude config folder; `baton login` signs it in if it is signed out. When all subscriptions are out, `baton run` asks whether to use the profile or wait for the pool.
 
+## Lanes
+
+A lane is a name for one or more folders that share the same accounts, MCP servers, skills and instructions. The folders are what tie a session to its accounts: agent-shim applies the lane's profile by directory.
+
 ## Configure
 
-The config file is `~/.config/baton/config.yaml` (or the path in `$BATON_CONFIG`, or `--config <path>`). `source` is the folder that relative paths resolve against. `clientsDir` holds one manifest per client, as YAML files.
+The config file is `~/.config/baton/config.yaml` (or the path in `$BATON_CONFIG`, or `--config <path>`). `source` is the folder that relative paths resolve against. `lanesDir` holds one manifest per lane, as YAML files.
 
 ```yaml
 source: ~/baton-source
-clientsDir: clients
+lanesDir: lanes
 skillsDir: skills            # default
 stateDir: ~/.local/state/baton   # default
 agentShimBin: agent-shim     # default
@@ -171,10 +175,10 @@ sessions:
     folder: ~/agent-sync     # default
 ```
 
-Client manifests, `clients/alpha.yaml` and `clients/bravo.yaml`:
+Lane manifests, `lanes/alpha.yaml` and `lanes/bravo.yaml`:
 
 ```yaml
-client: alpha
+lane: alpha
 dirs:
   - ~/work/alpha
 devices:                     # optional, different folders on another Mac
@@ -200,7 +204,7 @@ agents: [claude, opencode]   # default: [claude]
 A `profile` account is a path to a Claude config directory. baton runs the agent with it as `CLAUDE_CONFIG_DIR`.
 
 ```yaml
-client: bravo
+lane: bravo
 dirs:
   - ~/work/bravo
 accounts:
@@ -216,14 +220,14 @@ Setup
 
 - `baton sync` writes the files and configures agent-shim.
 - `baton check` reports what `sync` would change, without changing anything.
-- `baton account add <name> [--client <name>] [--dry-run]` adds a new subscription (agent-shim identity) to a client's manifest, then signs in to it. With no `--client` it uses the client that owns the current directory. It refuses a name already used by another client.
+- `baton account add <name> [--lane <name>] [--dry-run]` adds a new subscription (agent-shim identity) to a lane's manifest, then signs in to it. With no `--lane` it uses the lane that owns the current directory. It refuses a name already used by another lane.
 - `baton login [account]` adds the missing agent-shim identities and signs in. With no argument it handles every subscription whose identity is missing and every profile that is signed out. With an account (a subscription name or a profile folder) it signs that one in again.
 - `baton device` prints the device name used to pick per-device folders.
-- `baton import-sessions --from <configDir> [--client <name>] [--dry-run]` copies a client's transcripts from an old Claude profile into the folder its baton account uses.
+- `baton import-sessions --from <configDir> [--lane <name>] [--dry-run]` copies a lane's transcripts from an old Claude profile into the folder its baton account uses.
 
 Launching
 
-- `baton run [--agent claude|opencode] [--account <n>] [--ignore-budget]` launches the agent for the client that owns this directory. `--account` takes an account number or an agent-shim identity name. `--ignore-budget` lets `--account` use a profile that is over its budget.
+- `baton run [--agent claude|opencode] [--account <n>] [--ignore-budget]` launches the agent for the lane that owns this directory. `--account` takes an account number or an agent-shim identity name. `--ignore-budget` lets `--account` use a profile that is over its budget.
 - `baton which` takes the same flags and shows the agent, account and command that `run` would use.
 
 Sessions
@@ -263,13 +267,13 @@ R2_SECRET_ACCESS_KEY=...
 
 - `baton check` or `baton sync` prints `[missing] identity alpha-main: run "baton login alpha-main"`: the agent-shim identity does not exist yet. Run the command it names.
 - `baton check` exits 1. Each line says why:
-  - `[missing dir] <path>`: a client folder does not exist. Create it, or run `baton sync` and answer `y` to `create <path> for client <name>? [y/N]`.
+  - `[missing dir] <path>`: a lane folder does not exist. Create it, or run `baton sync` and answer `y` to `create <path> for lane <name>? [y/N]`.
   - `[drift] ...`: agent-shim differs from the manifests. Run `baton sync`.
   - `[conflict] <path>: ...`: baton wants to write a file that already exists and baton did not generate it.
   - `[error] ...`: agent-shim failed; the line carries its message.
   - `[invalid] ...` (exit 2): a config or manifest does not validate.
-- `run "baton sync" first`: `baton run` found no client manifests. Run `baton sync`.
-- `no client for <path>`: the current folder is not under any client's `dirs`.
+- `run "baton sync" first`: `baton run` found no lane manifests. Run `baton sync`.
+- `no lane for <path>`: the current folder is not under any lane's `dirs`.
 - The SessionStart hook does nothing in Claude Code: the plugin runs `baton handoff read`, so `baton` must be on the `PATH` of the shell that started Claude Code. Check with `which baton` in that shell.
 - `baton run` asks which account to use: every subscription in the pool is out of quota. The first line is agent-shim's own message, or `pool <name> has no member with quota`. The list shows each `profile` account with today's and this month's spend against its budget, and `wait for pool <name>`. Without a terminal it prints `no terminal to ask; pass --account <n>`.
 

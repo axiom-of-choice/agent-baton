@@ -1,15 +1,15 @@
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import type { ResolvedAccount, ResolvedClient } from "../compile/types.js";
+import type { ResolvedAccount, ResolvedLane } from "../compile/types.js";
 import { buildLaunch, type Launch } from "../launch/build.js";
 import { type AccountOption, type Decision, decideAccount, pickWithoutProbe } from "../launch/choose.js";
 import { type Spend, spendFor } from "../budget/spend.js";
 import { identityDirectories } from "../handoff/hooks.js";
-import { resolveClient } from "../launch/resolve.js";
+import { resolveLane } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
-import { loadClients } from "./clients.js";
+import { loadLanes } from "./lanes.js";
 import { realAsk, realIsTTY } from "../terminal.js";
 import { recordLaunch } from "../sessions/list.js";
 import { resolveConfigPath } from "./sync.js";
@@ -37,7 +37,7 @@ export type LaunchRequest = {
 };
 
 export type Prepared =
-  | { ok: true; client: ResolvedClient; account: ResolvedAccount; launch: Launch; stateDir: string; note?: string }
+  | { ok: true; lane: ResolvedLane; account: ResolvedAccount; launch: Launch; stateDir: string; note?: string }
   | Failed;
 
 type Failed = { ok: false; lines: string[]; exitCode: number };
@@ -53,7 +53,7 @@ export function describeCommand(l: Launch): string {
 }
 
 type Chosen = { account: ResolvedAccount; waitForPool?: boolean } | { stop: Failed };
-type OnAsk = (client: ResolvedClient, d: Extract<Decision, { kind: "ask" }>) => Promise<Chosen>;
+type OnAsk = (lane: ResolvedLane, d: Extract<Decision, { kind: "ask" }>) => Promise<Chosen>;
 
 function optionLines(options: AccountOption[]): string[] {
   return options.map((o) => {
@@ -64,24 +64,24 @@ function optionLines(options: AccountOption[]): string[] {
 
 export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<Prepared> {
   const configPath = resolveConfigPath(req.configPath, req.env, req.home);
-  const loaded = loadClients(configPath, req.home);
+  const loaded = loadLanes(configPath, req.home);
   if (!loaded.ok) {
     switch (loaded.kind) {
       case "config-invalid":
         return fail([`[invalid] ${loaded.path}: ${loaded.detail}`], 2);
-      case "clients-missing":
+      case "lanes-missing":
         return fail(['run "baton sync" first'], 1);
-      case "clients-unreadable":
+      case "lanes-unreadable":
         return fail([`cannot read ${loaded.path}: ${loaded.detail}`], 1);
       default:
         return fail([`cannot read config ${loaded.path}: ${loaded.detail}`], 1);
     }
   }
-  const { config, clients, stateDir } = loaded;
+  const { config, lanes, stateDir } = loaded;
 
   const cwd = fs.realpathSync(req.cwd);
-  const client = resolveClient(cwd, clients.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
-  if (!client) return fail([`no client for ${cwd}`], 1);
+  const lane = resolveLane(cwd, lanes.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
+  if (!lane) return fail([`no lane for ${cwd}`], 1);
 
   try {
     let account: ResolvedAccount;
@@ -95,24 +95,24 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
       account = { kind: "subscription", identity: req.accountName };
     } else if (req.agent === "opencode") {
       // opencode ignores the agent-shim account, so it never probes the pool.
-      ({ account, note } = pickWithoutProbe(client, req.accountIndex));
+      ({ account, note } = pickWithoutProbe(lane, req.accountIndex));
     } else {
       const runner = req.makeRunner(config.agentShimBin);
       const spend = req.spend ?? ((d: string) => spendFor(d, Date.now()));
-      const d = await decideAccount(client, runner, spend, {
+      const d = await decideAccount(lane, runner, spend, {
         accountIndex: req.accountIndex,
         ignoreBudget: req.ignoreBudget,
       });
       if (d.kind === "go") {
         ({ account, waitForPool } = d);
       } else {
-        const c = await onAsk(client, d);
+        const c = await onAsk(lane, d);
         if ("stop" in c) return c.stop;
         ({ account, waitForPool } = c);
       }
     }
     const launch = buildLaunch({
-      client,
+      lane,
       agent: req.agent,
       account,
       passthrough: req.passthrough,
@@ -120,7 +120,7 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
       waitForPool,
       pinned: req.accountName !== undefined || req.accountIndex !== undefined,
     });
-    return { ok: true, client, account, launch, stateDir, note };
+    return { ok: true, lane, account, launch, stateDir, note };
   } catch (err) {
     return fail([(err as Error).message], 1);
   }
@@ -157,12 +157,12 @@ async function askUser(
 }
 
 export async function which(req: LaunchRequest): Promise<{ lines: string[]; exitCode: number }> {
-  const p = await prepareLaunch(req, async (client, d) => ({
-    stop: fail([`client: ${client.client}`, `reason: ${d.reason}`, ...optionLines(d.options)], 0),
+  const p = await prepareLaunch(req, async (lane, d) => ({
+    stop: fail([`lane: ${lane.lane}`, `reason: ${d.reason}`, ...optionLines(d.options)], 0),
   }));
   if (!p.ok) return { lines: p.lines, exitCode: p.exitCode };
   const lines = [
-    `client: ${p.client.client}`,
+    `lane: ${p.lane.lane}`,
     `account: ${describeAccount(p.account)}`,
     `command: ${describeCommand(p.launch)}`,
   ];
@@ -177,7 +177,7 @@ function resumeId(passthrough: string[]): string | undefined {
 
 // Resolves to the child's exit code. Errors and notes go to stderr.
 export async function run(req: LaunchRequest, spawnFn: SpawnFn = nodeSpawn, stderr = process.stderr): Promise<number> {
-  const p = await prepareLaunch(req, (_client, d) => askUser(req, d, stderr));
+  const p = await prepareLaunch(req, (_lane, d) => askUser(req, d, stderr));
   if (!p.ok) {
     for (const l of p.lines) stderr.write(`${l}\n`);
     return p.exitCode;

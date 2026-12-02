@@ -1,4 +1,4 @@
-import type { Client, Config } from "../manifest/schema.js";
+import type { Lane, Config } from "../manifest/schema.js";
 
 export type FileOp =
   | { kind: "symlink"; path: string; target: string }
@@ -14,11 +14,11 @@ export type ResolvedAccount =
   | { kind: "subscription"; identity: string }
   | { kind: "profile"; configDir: string; budget?: { dailyUsd: number; monthlyUsd?: number } };
 
-export type ResolvedClient = {
-  client: string;
+export type ResolvedLane = {
+  lane: string;
   dirs: string[]; // absolutas
   accounts: ResolvedAccount[];
-  pool?: string; // "baton-<client>" si hay alguna cuenta subscription
+  pool?: string; // "baton-<lane>" si hay alguna cuenta subscription
   mcpApprove?: string[] | "all";
   opencodeConfig?: string; // ruta absoluta del opencode.json generado
   agents: ("claude" | "opencode")[];
@@ -30,11 +30,11 @@ export type McpServer =
 
 export type CompileInput = {
   config: Config; // ya parseada
-  clients: Client[]; // ya parseados
+  lanes: Lane[]; // ya parseados
   home: string;
   device: string; // minúsculas; elige devices[device].dirs
   skillsAvailable: string[]; // nombres de carpeta en skillsDir
   mcpFiles: Record<string, { mcpServers: Record<string, McpServer> }>; // clave = ruta absoluta
 };
 
-export type Plan = { files: FileOp[]; shim: ShimOp[]; clients: ResolvedClient[] };
+export type Plan = { files: FileOp[]; shim: ShimOp[]; lanes: ResolvedLane[] };
