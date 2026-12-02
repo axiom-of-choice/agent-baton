@@ -1,14 +1,15 @@
 import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadLanes } from "../commands/lanes.js";
 import { resolveLane } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
+import { readDeviceCache } from "../sessions/engine.js";
 import { accountNames, recordLaunch } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
 import { readUsage } from "../usage/shim.js";
 import { usageLine } from "../usage/warn.js";
-import { renderStopped } from "./render.js";
+import { renderMerged, renderStopped } from "./render.js";
 import { findStoppedSessions, type StoppedSession } from "./transcripts.js";
 
 export type HookIo = {
@@ -204,6 +205,31 @@ function recordSessionAccount(io: HookIo, payload: any): void {
   }
 }
 
+// Says once per merge that a resumed session was merged. The mark file maps session id to `merged.at`.
+function mergeNotice(io: HookIo, payload: any): string | null {
+  if (payload?.source !== "resume" || typeof payload.session_id !== "string" || payload.session_id === "") return null;
+  const id: string = payload.session_id;
+  const loaded = loadLanes(io.configPath, io.home);
+  if (!loaded.ok) return null;
+  // Cache rels are <profile>/<slug>/<id>.jsonl.
+  const merged = [...readDeviceCache(loaded.stateDir)]
+    .filter(([rel]) => rel.split("/").length === 3 && rel.endsWith(`/${id}.jsonl`))
+    .map(([, info]) => info.merged)
+    .find((m) => m !== undefined);
+  if (merged === undefined) return null;
+  const file = path.join(loaded.stateDir, "merge-notices.json");
+  let marks: Record<string, string> = {};
+  try {
+    const v: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (v && typeof v === "object") marks = v as Record<string, string>;
+  } catch {
+    // no marks yet, or unreadable: treat as empty
+  }
+  if (marks[id] === merged.at) return null;
+  writeFileSync(file, JSON.stringify({ ...marks, [id]: merged.at }, null, 2));
+  return renderMerged(merged, id);
+}
+
 // SessionStart hook: stdout becomes session context. Never throws.
 export async function handoffRead(io: HookIo): Promise<void> {
   try {
@@ -212,6 +238,8 @@ export async function handoffRead(io: HookIo): Promise<void> {
     if (typeof payload.cwd !== "string" || payload.cwd === "") throw new Error("payload has no cwd");
     const text = renderStopped(await stoppedForFolder(io, payload.cwd, payload.session_id));
     if (text) io.stdout(`${text}\n`);
+    const notice = mergeNotice(io, payload);
+    if (notice) io.stdout(`${notice}\n`);
   } catch (err) {
     io.stderr(`laneswap handoff read: ${msg(err)}\n`);
   }

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { identityDirectories } from "../handoff/hooks.js";
+import { renderMerged } from "../handoff/render.js";
 import { projectDirName } from "../handoff/transcripts.js";
 import { inWorktree, type Listed } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
@@ -145,6 +146,7 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
       passthrough: ["--resume", chosen.sessionId],
       makeRunner: req.makeRunner,
     };
+    if (chosen.merged !== undefined) stderr.write(`${renderMerged(chosen.merged, chosen.sessionId)}\n`);
     stderr.write(`transcript: ${tilde(chosen.file, req.home)}\n`);
     return await run(launch, req.spawn, stderr);
   } catch (e) {
