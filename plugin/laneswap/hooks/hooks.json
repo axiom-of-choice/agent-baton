@@ -1,4 +1,5 @@
 {"hooks":{
+  "SessionEnd":[{"hooks":[{"type":"command","command":"laneswap sessions sync-detached","timeout":5}]}],
   "SessionStart":[{"hooks":[{"type":"command","command":"laneswap handoff read","timeout":10}]}],
   "UserPromptSubmit":[{"hooks":[{"type":"command","command":"laneswap usage check","timeout":5}]}]
 }}
