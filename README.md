@@ -1,6 +1,8 @@
 # baton
 
-Per-client profiles for Claude Code and opencode, on top of agent-shim.
+Per-client profiles for Claude Code and opencode, on top of [agent-shim](https://github.com/ExaDev/agent-shim).
+
+agent-shim keeps several Claude accounts side by side and switches between them. A subscription is an agent-shim identity that signs in with a Claude account.
 
 Each client folder gets its own profile: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the client that owns the current directory.
 
@@ -13,32 +15,117 @@ Each client folder gets its own profile: account, MCP servers, skills and instru
 ## Requirements
 
 - Node 22+
-- agent-shim 14.12.0
+- [Claude Code](https://claude.com/claude-code)
+- agent-shim 14.12.0 or later (tested with 14.12.0 and 14.20.1)
 - macOS. This is the only system it was tested on.
 
-## Install
+## Quickstart
 
-From npm:
+From nothing to `baton run` for one client with one subscription. Replace `alpha` and `alpha-main` with your own names. A coding agent can do the setup for you: once the plugin is installed, Claude Code has it as the `baton:setup` skill.
+
+1. Install agent-shim and baton, then the Claude Code plugin.
+
+   ```sh
+   npm i -g agent-shim
+   npm i -g @axiom-of-choice/baton
+   claude plugin marketplace add axiom-of-choice/baton
+   claude plugin install baton@baton
+   ```
+
+   To install baton from a clone instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+2. Write the config.
+
+   ```sh
+   mkdir -p ~/.config/baton ~/baton-source/clients ~/work/alpha
+   cat > ~/.config/baton/config.yaml <<'YAML'
+   source: ~/baton-source
+   clientsDir: clients
+   YAML
+   cat > ~/baton-source/clients/alpha.yaml <<'YAML'
+   client: alpha
+   dirs:
+     - ~/work/alpha
+   accounts:
+     - subscription: alpha-main
+   YAML
+   ```
+
+3. Sign in. It creates the agent-shim identity `alpha-main` and opens the browser for you to finish the login.
+
+   ```sh
+   baton login
+   ```
+
+   If it worked, you see `[added] identity alpha-main` and then `[logged in] alpha-main`.
+
+4. See what `sync` will change. Nothing is written.
+
+   ```sh
+   baton check
+   ```
+
+   You see lines that start with `[would create]` and `[drift]`, and the exit code is 1.
+
+5. Apply it.
+
+   ```sh
+   baton sync
+   ```
+
+   You see lines that start with `[created]` and `[shim]`.
+
+6. Check again.
+
+   ```sh
+   baton check
+   ```
+
+   If it worked, it prints `ok`.
+
+7. Check which account `baton run` would use.
+
+   ```sh
+   cd ~/work/alpha
+   baton which
+   ```
+
+   You see `client: alpha` and `account: subscription alpha-main`, then the command.
+
+8. Launch.
+
+   ```sh
+   baton run
+   ```
+
+   Claude Code starts in the folder with the `alpha-main` account.
+
+### Add a fallback account
+
+Add a second subscription from the client folder (or pass `--client alpha`):
 
 ```sh
-npm i -g @axiom-of-choice/baton
+cd ~/work/alpha
+baton account add alpha-second
 ```
 
-Or from the repo:
+It appends the subscription to `~/baton-source/clients/alpha.yaml`, adds the agent-shim identity and opens the browser to sign in. If it worked, you see `[added] subscription alpha-second to client alpha`, then `[added] identity alpha-second` and `[logged in] alpha-second`, then `run "baton sync" to apply`. `baton account add alpha-second --dry-run` prints only the first line and changes nothing.
 
-```sh
-git clone https://github.com/axiom-of-choice/baton.git
-cd baton && npm install && npm run build && npm link
+Then `baton sync` and `baton check`. The subscriptions form an agent-shim pool: when `alpha-main` hits its limit, agent-shim moves to `alpha-second`.
+
+To offer an API-billed account when every subscription is out, add a `profile` with a budget to the manifest by hand. `account add` only adds subscriptions.
+
+```yaml
+accounts:
+  - subscription: alpha-main
+  - subscription: alpha-second
+  - profile: ~/.claude-api
+    budget:
+      dailyUsd: 20
+      monthlyUsd: 300
 ```
 
-Then the Claude Code plugin, either way:
-
-```sh
-claude plugin marketplace add axiom-of-choice/baton
-claude plugin install baton@baton
-```
-
-A coding agent can do the setup for you: point it at `plugin/baton/skills/setup/SKILL.md`. Once the plugin is installed, Claude Code has it as the `baton:setup` skill.
+`~/.claude-api` is a Claude config folder; `baton login` signs it in if it is signed out. When all subscriptions are out, `baton run` asks whether to use the profile or wait for the pool.
 
 ## Configure
 
@@ -109,6 +196,7 @@ Setup
 
 - `baton sync` writes the files and configures agent-shim.
 - `baton check` reports what `sync` would change, without changing anything.
+- `baton account add <name> [--client <name>] [--dry-run]` adds a new subscription (agent-shim identity) to a client's manifest, then signs in to it. With no `--client` it uses the client that owns the current directory. It refuses a name already used by another client.
 - `baton login [account]` adds the missing agent-shim identities and signs in. With no argument it handles every subscription whose identity is missing and every profile that is signed out. With an account (a subscription name or a profile folder) it signs that one in again.
 - `baton device` prints the device name used to pick per-device folders.
 - `baton import-sessions --from <configDir> [--client <name>] [--dry-run]` copies a client's transcripts from an old Claude profile into the folder its baton account uses.
@@ -151,13 +239,23 @@ R2_ACCESS_KEY_ID=...
 R2_SECRET_ACCESS_KEY=...
 ```
 
-## Development
+## Troubleshooting
 
-```sh
-npm install
-npm run build
-npm test
-```
+- `baton check` or `baton sync` prints `[missing] identity alpha-main: run "baton login alpha-main"`: the agent-shim identity does not exist yet. Run the command it names.
+- `baton check` exits 1. Each line says why:
+  - `[missing dir] <path>`: a client folder does not exist. Create it, or run `baton sync` and answer `y` to `create <path> for client <name>? [y/N]`.
+  - `[drift] ...`: agent-shim differs from the manifests. Run `baton sync`.
+  - `[conflict] <path>: ...`: baton wants to write a file that already exists and baton did not generate it.
+  - `[error] ...`: agent-shim failed; the line carries its message.
+  - `[invalid] ...` (exit 2): a config or manifest does not validate.
+- `run "baton sync" first`: `baton run` found no client manifests. Run `baton sync`.
+- `no client for <path>`: the current folder is not under any client's `dirs`.
+- The SessionStart hook does nothing in Claude Code: the plugin runs `baton handoff read`, so `baton` must be on the `PATH` of the shell that started Claude Code. Check with `which baton` in that shell.
+- `baton run` asks which account to use: every subscription in the pool is out of quota. The first line is agent-shim's own message, or `pool <name> has no member with quota`. The list shows each `profile` account with today's and this month's spend against its budget, and `wait for pool <name>`. Without a terminal it prints `no terminal to ask; pass --account <n>`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

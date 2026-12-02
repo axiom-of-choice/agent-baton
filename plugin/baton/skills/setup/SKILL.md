@@ -12,11 +12,11 @@ Work in this order. Ask the user for anything marked "ask"; never guess account 
 ```sh
 node --version          # needs 22 or later
 claude --version
-agent-shim --version    # needs 14.12.0
+agent-shim --version    # needs 14.12.0 or later (tested with 14.12.0 and 14.20.1)
 baton --version         # already installed?
 ```
 
-If agent-shim is missing or another version, stop and tell the user; baton cannot work without it.
+If agent-shim is missing, install it with `npm i -g agent-shim`. If it is older than the version above, tell the user; baton cannot work with it.
 
 ## 2. Install baton
 
@@ -81,9 +81,12 @@ Optional fields: `instructions`, `skills` (`all` or a list), `mcp: {file, approv
 ## 5. Accounts
 
 ```sh
+baton account add <name> [--client <name>]   # new subscription: appends it to a client and signs in
 baton login             # every missing identity and every signed-out profile
 baton login <account>   # one subscription name or profile folder, even if already signed in
 ```
+
+`baton account add` edits the client manifest (default: the client that owns the current directory), adds the agent-shim identity and signs it in. It refuses a name already used by another client.
 
 Logging in needs the user at the keyboard (they finish OAuth in the browser). Tell them the command and wait; do not try to log in for them.
 

@@ -12,6 +12,7 @@ import { runSessions, type StoreOptions } from "./commands/sessions.js";
 import type { Store } from "./sessions/store.js";
 import { resume } from "./commands/resume.js";
 import { login, type Spawner } from "./commands/login.js";
+import { addAccount } from "./commands/account.js";
 import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
@@ -347,6 +348,28 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
         configPath: resolveConfigPath(opts.config, deps.env, deps.home),
         home: deps.home,
         account,
+        makeRunner: deps.makeRunner,
+        spawner: deps.spawner,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  const account = program.command("account").description("add an account to a client");
+  account
+    .command("add")
+    .description("add a new subscription (agent-shim identity) to a client and sign in to it")
+    .argument("<name>", "subscription name (lowercase, digits, hyphen)")
+    .option("--client <name>", "client to add the account to (default: the one that owns this directory)")
+    .option("--dry-run", "show the manifest change, without writing or logging in")
+    .option("--config <path>", "config file (default: $BATON_CONFIG or ~/.config/baton/config.yaml)")
+    .action(async (name: string, opts: { client?: string; dryRun?: boolean; config?: string }) => {
+      const out = await addAccount({
+        configPath: resolveConfigPath(opts.config, deps.env, deps.home),
+        home: deps.home,
+        cwd: deps.cwd,
+        name,
+        client: opts.client,
+        dryRun: opts.dryRun === true,
         makeRunner: deps.makeRunner,
         spawner: deps.spawner,
       });
