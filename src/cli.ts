@@ -332,7 +332,7 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
-  program.name("baton").description("Per-client profiles for Claude Code and opencode").version(VERSION);
+  program.name("baton").description("Per-client profiles and account failover for Claude Code").version(VERSION);
   program
     .command("device")
     .description("print the device name used to pick per-device folders")

@@ -1,7 +1,7 @@
 {
   "name": "agent-baton",
   "version": "0.1.0",
-  "description": "Pass the baton to the next agent: when one account hits its usage limit, the session moves on to the next. Per-client accounts, MCP servers and skills for Claude Code and opencode.",
+  "description": "Pass the baton to the next agent: when one Claude account hits its usage limit, your Claude Code session moves on to the next. Per-client accounts, MCP servers and skills.",
   "license": "MIT",
   "repository": {
     "type": "git",
