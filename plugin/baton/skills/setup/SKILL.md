@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Install and configure baton (per-client profiles and account failover for Claude Code and opencode, on top of agent-shim) on a Mac. Use when the user asks to install baton, set it up, add a client, set up session sync, or move baton to another Mac.
+description: Install and configure baton (per-client profiles and account failover for Claude Code, on top of agent-shim; opencode gets per-client config only) on a Mac. Use when the user asks to install baton, set it up, add a client, set up session sync, or move baton to another Mac.
 ---
 
 # Set up baton
