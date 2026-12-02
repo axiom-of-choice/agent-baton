@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import YAML from "yaml";
 import { compile } from "../compile/compile.js";
 import { CompileError } from "../compile/validate.js";
 import { deviceName } from "../device.js";
@@ -24,21 +25,16 @@ export type AddAccountRequest = {
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 
-// Appends `  - subscription: <name>` to the manifest's `accounts:` block, after the last entry,
-// without rewriting the rest of the file (comments and order survive).
+// Adds `subscription: <name>` as the last entry of `accounts`; comments and other keys survive.
 function appendSubscription(file: string, name: string): void {
-  const lines = fs.readFileSync(file, "utf8").split("\n");
-  const idx = lines.findIndex((l) => /^accounts:\s*$/.test(l));
-  if (idx === -1) throw new Error(`no "accounts:" key in ${file}`);
-  let last = idx;
-  for (let j = idx + 1; j < lines.length; j++) {
-    const line = lines[j] ?? "";
-    const topLevel = /^\S/.test(line) && line.trim() !== "" && !line.trimStart().startsWith("#");
-    if (topLevel) break;
-    if (line.trim() !== "" && !line.trimStart().startsWith("#")) last = j;
-  }
-  lines.splice(last + 1, 0, `  - subscription: ${name}`);
-  fs.writeFileSync(file, lines.join("\n"));
+  const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
+  const firstError = doc.errors[0];
+  if (firstError) throw new Error(firstError.message);
+  const accounts = doc.get("accounts");
+  if (accounts === undefined) throw new Error(`no "accounts:" key in ${file}`);
+  if (!YAML.isSeq(accounts)) throw new Error(`"accounts:" in ${file} is not a list`);
+  doc.addIn(["accounts"], { subscription: name });
+  fs.writeFileSync(file, doc.toString());
 }
 
 export async function addAccount(req: AddAccountRequest): Promise<{ lines: string[]; exitCode: number }> {
