@@ -1,3 +1,4 @@
 {"hooks":{
-  "SessionStart":[{"hooks":[{"type":"command","command":"laneswap handoff read","timeout":10}]}]
+  "SessionStart":[{"hooks":[{"type":"command","command":"laneswap handoff read","timeout":10}]}],
+  "UserPromptSubmit":[{"hooks":[{"type":"command","command":"laneswap usage check","timeout":5}]}]
 }}

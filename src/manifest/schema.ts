@@ -19,6 +19,7 @@ export const ConfigSchema = z.object({
   lanesDir: z.string().min(1),
   skillsDir: z.string().min(1).default("skills"),
   stateDir: z.string().min(1).default("~/.local/state/laneswap"),
+  usageWarnAt: z.number().gt(0).lte(1).default(0.8),
   agentShimBin: z.string().min(1).default("agent-shim"),
   sessions: z.object({
     mode: z.enum(["bucket", "syncthing"]).default("bucket"),

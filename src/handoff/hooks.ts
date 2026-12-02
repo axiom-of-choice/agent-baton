@@ -6,6 +6,8 @@ import { resolveLane } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
 import { accountNames, recordLaunch } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
+import { readUsage } from "../usage/shim.js";
+import { usageLine } from "../usage/warn.js";
 import { renderStopped } from "./render.js";
 import { findStoppedSessions, type StoppedSession } from "./transcripts.js";
 
@@ -165,6 +167,26 @@ export function currentAccount(io: Pick<HookIo, "env" | "home">): string {
   return dir === io.home ? "~" : dir.startsWith(`${io.home}${path.sep}`) ? `~${dir.slice(io.home.length)}` : dir;
 }
 
+// The agent-shim identity of this session, or undefined for a profile or an unknown login.
+export function currentIdentity(io: Pick<HookIo, "env" | "home">): string | undefined {
+  const name = currentAccount(io);
+  try {
+    return identityDirsOnDisk(io.home).has(name) ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Stored usage of the session's identity, no network. Null without an identity or a config.
+async function sessionUsageLine(io: HookIo): Promise<string | null> {
+  const identity = currentIdentity(io);
+  if (identity === undefined) return null;
+  const loaded = loadLanes(io.configPath, io.home);
+  if (!loaded.ok) return null;
+  const [usage] = await readUsage(io.makeRunner(loaded.config.agentShimBin), { identity });
+  return usage ? usageLine(usage, io.now().getTime()) : null;
+}
+
 // Appends {sessionId, account, at, source} to launches.jsonl. Errors are swallowed.
 function recordSessionAccount(io: HookIo, payload: any): void {
   try {
@@ -192,6 +214,12 @@ export async function handoffRead(io: HookIo): Promise<void> {
     if (text) io.stdout(`${text}\n`);
   } catch (err) {
     io.stderr(`laneswap handoff read: ${msg(err)}\n`);
+  }
+  try {
+    const line = await sessionUsageLine(io);
+    if (line) io.stdout(`${line}\n`);
+  } catch (err) {
+    io.stderr(`laneswap handoff read: usage line skipped: ${msg(err)}\n`);
   }
   startBackgroundSessionSync(io);
 }

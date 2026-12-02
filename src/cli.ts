@@ -17,6 +17,7 @@ import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { handoffNote } from "./commands/handoff-note.js";
 import { pickup } from "./commands/pickup.js";
+import { usage, usageCheck } from "./commands/usage.js";
 import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
 import { renderStopped } from "./handoff/render.js";
 import { realRunner, type Runner } from "./shim/runner.js";
@@ -109,6 +110,45 @@ function addLaunchCommand(program: Command, name: string, description: string, d
   });
 }
 
+function makeHookIo(deps: CliDeps): HookIo {
+  return {
+    stdin: deps.stdin,
+    stdout: (text) => process.stdout.write(text),
+    stderr: (text) => process.stderr.write(text),
+    env: deps.env,
+    home: deps.home,
+    now: deps.now ?? (() => new Date()),
+    configPath: resolveConfigPath(undefined, deps.env, deps.home),
+    makeRunner: deps.makeRunner,
+  };
+}
+
+function addUsageCommand(program: Command, deps: CliDeps): void {
+  const cmd = program
+    .command("usage")
+    .description("show the 5-hour and 7-day usage of every account (subcommand: check)")
+    .option("--refresh", "ask Anthropic for fresh numbers (rate-limited; default: the last stored ones)")
+    .option("--json", "print the rows as JSON")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .action(async (opts: { refresh?: boolean; json?: boolean; config?: string }) => {
+      const out = await usage({
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        refresh: opts.refresh === true,
+        json: opts.json === true,
+        makeRunner: deps.makeRunner,
+        now: deps.now ?? (() => new Date()),
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  cmd
+    .command("check")
+    .description("UserPromptSubmit hook: warn once per session when the account nears its limit")
+    .action(() => usageCheck(makeHookIo(deps)));
+}
+
 function addHandoffCommand(program: Command, deps: CliDeps): void {
   const handoff = program
     .command("handoff")
@@ -130,16 +170,7 @@ function addHandoffCommand(program: Command, deps: CliDeps): void {
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
       process.exitCode = out.exitCode;
     });
-  const hookIo = (): HookIo => ({
-    stdin: deps.stdin,
-    stdout: (text) => process.stdout.write(text),
-    stderr: (text) => process.stderr.write(text),
-    env: deps.env,
-    home: deps.home,
-    now: () => new Date(),
-    configPath: resolveConfigPath(undefined, deps.env, deps.home),
-    makeRunner: deps.makeRunner,
-  });
+  const hookIo = (): HookIo => makeHookIo(deps);
   handoff
     .command("show")
     .description("print the stopped sessions in a folder, without changing anything")
@@ -427,6 +458,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);
   addHandoffCommand(program, deps);
   addPickupCommand(program, deps);
+  addUsageCommand(program, deps);
   addImportSessionsCommand(program, deps);
   addSessionsCommand(program, deps);
   addResumeCommand(program, deps);
