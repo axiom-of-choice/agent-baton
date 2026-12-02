@@ -81,7 +81,7 @@ function addLaunchCommand(program: Command, name: string, description: string, d
   const cmd = program
     .command(name)
     .description(description)
-    .addOption(new Option("--agent <agent>", "agent to launch").choices(["claude", "opencode"]).default("claude"))
+    .addOption(new Option("--agent <agent>", "agent to launch").choices(["claude", "opencode", "codex"]).default("claude"))
     .option("--account <n>", "account number or agent-shim identity name", parseAccount)
     .option("--ignore-budget", "with --account, use a profile even if it is over its budget")
     .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)");
@@ -195,7 +195,7 @@ function addPickupCommand(program: Command, deps: CliDeps): void {
   program
     .command("pickup")
     .description("continue the work of the latest handoff note in another agent")
-    .addOption(new Option("--to <agent>", "agent to continue in").choices(["claude", "opencode"]).default("claude"))
+    .addOption(new Option("--to <agent>", "agent to continue in").choices(["claude", "opencode", "codex"]).default("claude"))
     .option("--note <path>", "note to read (default: the lane's HANDOFF-latest.md)")
     .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .addOption(new Option("--dry-run", "print the launch without starting the agent").hideHelp())
@@ -419,12 +419,16 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
     .command("login")
     .description("add missing agent-shim identities and sign in to accounts")
     .argument("[account]", "subscription name or profile folder to sign in again (default: everything missing)")
+    .addOption(new Option("--agent <agent>", "sign in only this agent (default: both)").choices(["claude", "codex"]))
+    .option("--lane <lane>", "with --agent codex, sign in only this lane")
     .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
-    .action(async (account: string | undefined, opts: { config?: string }) => {
+    .action(async (account: string | undefined, opts: { config?: string; agent?: "claude" | "codex"; lane?: string }) => {
       const out = await login({
         configPath: resolveConfigPath(opts.config, deps.env, deps.home),
         home: deps.home,
         account,
+        agent: opts.agent,
+        lane: opts.lane,
         makeRunner: deps.makeRunner,
         spawner: deps.spawner,
       });

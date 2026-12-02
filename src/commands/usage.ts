@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { currentIdentity, type HookIo } from "../handoff/hooks.js";
+import { codexUsage } from "../usage/codex.js";
 import { type AccountUsage, readUsage } from "../usage/shim.js";
 import { formatAge, formatReset, percent, USAGE_MAX_AGE_MS, warning } from "../usage/warn.js";
 import type { Runner } from "../shim/runner.js";
@@ -27,6 +28,9 @@ export type UsageRequest = {
   makeRunner: (bin: string) => Runner;
   now: () => Date;
 };
+
+const readDirSync = (p: string): string[] => fs.readdirSync(p);
+const readFileUtf8 = (p: string): string => fs.readFileSync(p, "utf8");
 
 const msg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -73,13 +77,16 @@ export async function usage(req: UsageRequest): Promise<Out> {
   }
 
   const nowMs = req.now().getTime();
-  const rows = loaded.lanes.flatMap((l) =>
-    l.accounts.map((a): UsageRow =>
+  const rows = loaded.lanes.flatMap((l) => [
+    ...l.accounts.map((a): UsageRow =>
       a.kind === "subscription"
         ? identityRow(l.lane, a.identity, byIdentity.get(a.identity), nowMs)
         : { lane: l.lane, account: a.configDir, ...NO_DATA, seen: "profile" },
     ),
-  );
+    ...(l.codexHome
+      ? [identityRow(l.lane, "codex", { identity: "codex", ...codexUsage(l.codexHome, readDirSync, readFileUtf8) }, nowMs)]
+      : []),
+  ]);
   return { lines: req.json ? [JSON.stringify(rows)] : renderTable(rows), exitCode: 0 };
 }
 

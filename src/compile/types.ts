@@ -2,7 +2,9 @@ import type { Lane, Config } from "../manifest/schema.js";
 
 export type FileOp =
   | { kind: "symlink"; path: string; target: string }
-  | { kind: "write"; path: string; content: string };
+  | { kind: "write"; path: string; content: string }
+  // `content` goes between laneswap's markers in a file the user and the agent also edit.
+  | { kind: "block"; path: string; content: string };
 
 export type ShimOp =
   | { kind: "profile"; name: string; categories: string[]; entries: string[] }
@@ -21,7 +23,8 @@ export type ResolvedLane = {
   pool?: string; // "laneswap-<lane>" si hay alguna cuenta subscription
   mcpApprove?: string[] | "all";
   opencodeConfig?: string; // ruta absoluta del opencode.json generado
-  agents: ("claude" | "opencode")[];
+  codexHome?: string; // CODEX_HOME of the lane: <stateDir>/codex/<lane>
+  agents: ("claude" | "opencode" | "codex")[];
 };
 
 export type McpServer =
@@ -35,6 +38,7 @@ export type CompileInput = {
   device: string; // minúsculas; elige devices[device].dirs
   skillsAvailable: string[]; // nombres de carpeta en skillsDir
   mcpFiles: Record<string, { mcpServers: Record<string, McpServer> }>; // clave = ruta absoluta
+  instructionFiles: Record<string, string>; // clave = ruta absoluta; texto de las instructions de los lanes con codex
 };
 
-export type Plan = { files: FileOp[]; shim: ShimOp[]; lanes: ResolvedLane[] };
+export type Plan = { files: FileOp[]; shim: ShimOp[]; lanes: ResolvedLane[]; warnings: string[] };

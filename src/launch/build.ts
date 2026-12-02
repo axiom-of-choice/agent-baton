@@ -4,7 +4,7 @@ export type Launch = { cmd: string; args: string[]; env: Record<string, string> 
 
 export function buildLaunch(o: {
   lane: ResolvedLane;
-  agent: "claude" | "opencode";
+  agent: "claude" | "opencode" | "codex";
   account: ResolvedAccount;
   passthrough: string[];
   agentShimBin: string;
@@ -17,6 +17,11 @@ export function buildLaunch(o: {
   if (agent === "opencode") {
     if (!lane.opencodeConfig) throw new Error(`lane ${lane.lane} does not enable opencode`);
     return { cmd: "opencode", args: passthrough, env: { OPENCODE_CONFIG: lane.opencodeConfig } };
+  }
+
+  if (agent === "codex") {
+    if (!lane.codexHome) throw new Error(`lane ${lane.lane} does not enable codex`);
+    return { cmd: "codex", args: passthrough, env: { CODEX_HOME: lane.codexHome } };
   }
 
   const settings =

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { resolvePath } from "../paths.js";
+import { CODEX_AGENTS_MAX_BYTES, codexAgentsMd, toCodexMcpToml } from "./codex.js";
 import { toOpencodeMcp } from "./opencode.js";
 import type { FileOp, Plan, ResolvedAccount, ResolvedLane, ShimOp } from "./types.js";
 import { laneDirs, validate, type ValidateInput } from "./validate.js";
@@ -18,6 +19,7 @@ export function compile(input: ValidateInput): Plan {
   const resyncs: ShimOp[] = [];
   const seenIdentities = new Set<string>();
   const resolved: ResolvedLane[] = [];
+  const warnings: string[] = [];
 
   const lanes = [...input.lanes].sort((a, b) => a.lane.localeCompare(b.lane));
   for (const c of lanes) {
@@ -53,6 +55,25 @@ export function compile(input: ValidateInput): Plan {
         mcp: toOpencodeMcp(servers),
       };
       files.push({ kind: "write", path: opencodeConfig, content: JSON.stringify(obj, null, 2) + "\n" });
+    }
+
+    let codexHome: string | undefined;
+    if (c.agents.includes("codex")) {
+      codexHome = path.join(stateDir, "codex", c.lane);
+      const servers = mcpFile ? (input.mcpFiles[mcpFile]?.mcpServers ?? {}) : {};
+      // The block comes first so applying it creates the private home before AGENTS.md does.
+      files.push({ kind: "block", path: path.join(codexHome, "config.toml"), content: toCodexMcpToml(servers) });
+      if (instructions.length > 0) {
+        const agentsMd = codexAgentsMd(
+          c.lane,
+          instructions.map((p) => ({ path: p, text: input.instructionFiles[p] ?? "" })),
+        );
+        files.push({ kind: "write", path: path.join(codexHome, "AGENTS.md"), content: agentsMd });
+        const bytes = Buffer.byteLength(agentsMd);
+        if (bytes > CODEX_AGENTS_MAX_BYTES) {
+          warnings.push(`codex: lane ${c.lane}: AGENTS.md is ${Math.ceil(bytes / 1024)} KiB, Codex reads 32 KiB`);
+        }
+      }
     }
 
     const accounts: ResolvedAccount[] = c.accounts.map((a) =>
@@ -99,6 +120,7 @@ export function compile(input: ValidateInput): Plan {
       ...(pool ? { pool } : {}),
       ...(c.mcp ? { mcpApprove: c.mcp.approve } : {}),
       ...(opencodeConfig ? { opencodeConfig } : {}),
+      ...(codexHome ? { codexHome } : {}),
       agents: c.agents,
     });
   }
@@ -109,5 +131,5 @@ export function compile(input: ValidateInput): Plan {
     content: JSON.stringify(resolved, null, 2) + "\n",
   });
 
-  return { files, shim: [...profiles, ...rules, ...pools, ...resyncs], lanes: resolved };
+  return { files, shim: [...profiles, ...rules, ...pools, ...resyncs], lanes: resolved, warnings };
 }

@@ -22,7 +22,7 @@ function overlaps(a: string, b: string): boolean {
 }
 
 export function validate(input: ValidateInput): void {
-  const { config, home, device, skillsAvailable, mcpFiles, laneFiles } = input;
+  const { config, home, device, skillsAvailable, mcpFiles, instructionFiles, laneFiles } = input;
   const ctx = { home, source: resolvePath(config.source, { home, source: home }) };
   const lanes = [...input.lanes].sort((a, b) => a.lane.localeCompare(b.lane));
   const problems: string[] = [];
@@ -46,6 +46,12 @@ export function validate(input: ValidateInput): void {
             problems.push(`lane "${c.lane}": mcp approve "${s}" not in ${file}`);
           }
         }
+      }
+    }
+    if (c.agents.includes("codex")) {
+      for (const p of c.instructions) {
+        const file = resolvePath(p, ctx);
+        if (!Object.hasOwn(instructionFiles, file)) problems.push(`lane "${c.lane}": instructions file ${file} not found`);
       }
     }
     const fileName = laneFiles?.[c.lane];
