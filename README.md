@@ -22,13 +22,13 @@ Each organization or workspace has its own data terms, for example a lane's Team
 
 agent-shim keeps several Claude accounts side by side and switches between them. A subscription is an agent-shim identity that signs in with a Claude account.
 
-Each lane folder gets its own profile: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the lane that owns the current directory.
+Each lane folder gets its own setup: account, MCP servers, skills and instructions. baton writes the files and configures agent-shim, and `baton run` launches the agent for the lane that owns the current directory.
 
 - Account failover for Claude Code: subscriptions form an agent-shim pool, and agent-shim switches between them when one hits its limit. When every subscription is out, `baton run` asks which account to use. It lists the `profile` accounts with today's and this month's spend against their budget. `--account` skips the question.
 - Budget: accounts billed by API (`profile`) can have a daily and monthly USD limit.
 - A SessionStart plugin for Claude Code points at sessions in the folder that stopped on a rate limit.
 - Session sync between Macs, encrypted, through an S3-compatible bucket (Cloudflare R2) or Syncthing.
-- Browse Claude Code sessions of every profile and resume any of them with any account.
+- Browse Claude Code sessions of every account and resume any of them with any account.
 
 Switching accounts has a cost. The prompt cache belongs to one account, so the account that takes over reads the whole conversation again without it. The first turn after a switch is billed (or counted against the subscription limit) as fresh input for the full history. The longer the session, the more a switch costs. Set `compact` in the lane manifest (1 to 99) to compact the session when the account reaches that percent of its quota, which leaves less history to read again. The same applies when you `baton resume` a session with a different account.
 
@@ -149,7 +149,20 @@ accounts:
 
 ## Lanes
 
-A lane is a name for one or more folders that share the same accounts, MCP servers, skills and instructions. The folders are what tie a session to its accounts: agent-shim applies the lane's profile by directory.
+A lane is a name for one or more folders that share the same accounts, MCP servers, skills and instructions. The folders are what tie a session to its accounts: agent-shim applies the lane's setup by directory.
+
+## Coming from one config folder per account
+
+A common setup is one Claude config folder per account, with an alias for each, for example `alias claude-alpha='CLAUDE_CONFIG_DIR=~/.claude-alpha claude'`. You pick the account by typing the alias. Each folder keeps its own login and history, and nothing switches account when one runs out.
+
+baton gives you two ways to bring such a folder into a lane. You can mix them in one lane.
+
+- Keep the folder as a `profile` account: `- profile: ~/.claude-alpha`, with an optional `budget`. baton runs `claude` with `CLAUDE_CONFIG_DIR` set to that folder, the same as the alias does. The folder is used as it is. A lane with only `profile` accounts is valid. `baton run` starts the first account directly and does not fail over to the others; pick another with `--account <n>`. It asks only when the first account is a `profile` that is over its budget, and then it lists the `profile` accounts, with no pool to wait for. The lane's `skills` list is applied through agent-shim, so a `profile` account uses the skills in its own folder. The lane's MCP servers and instructions reach it through files in the lane folder.
+- Move the account to a `subscription`: `baton login` creates an agent-shim identity and you sign in again. It joins the pool and agent-shim switches accounts when one hits its limit. To bring the old history along, run `baton import-sessions --from ~/.claude-alpha`. It copies the transcripts of the lane's folders from `~/.claude-alpha/projects` into the `projects` folder of the lane's first account. It never changes `~/.claude-alpha`, never overwrites a file that already exists (a different one is reported as `[conflict]`), and does not copy memory notes: it prints a `claude-share-memory` command for them. Add `--dry-run` to see what it would copy.
+
+The order of `accounts` matters. When a `subscription` is first, `baton run` uses the pool, and the `profile` accounts are offered when the pool is out. When a `profile` is first, it is used directly and the pool is not checked.
+
+Your aliases keep working. `baton sync` writes the generated `CLAUDE.md` and `.mcp.json` links in the lane folders, files in baton's state folder, and agent-shim's configuration. It writes nothing inside `~/.claude-alpha` or any other `profile` folder. A Claude Code session started by an alias in a lane folder reads those two links. If you turn on session sync, `baton sessions sync` and `baton sessions syncthing-setup` also read and write the `projects` folder of each `profile` account.
 
 ## Configure
 
@@ -223,7 +236,7 @@ Setup
 - `baton account add <name> [--lane <name>] [--dry-run]` adds a new subscription (agent-shim identity) to a lane's manifest, then signs in to it. With no `--lane` it uses the lane that owns the current directory. It refuses a name already used by another lane.
 - `baton login [account]` adds the missing agent-shim identities and signs in. With no argument it handles every subscription whose identity is missing and every profile that is signed out. With an account (a subscription name or a profile folder) it signs that one in again.
 - `baton device` prints the device name used to pick per-device folders.
-- `baton import-sessions --from <configDir> [--lane <name>] [--dry-run]` copies a lane's transcripts from an old Claude profile into the folder its baton account uses.
+- `baton import-sessions --from <configDir> [--lane <name>] [--dry-run]` copies a lane's transcripts from an old Claude config folder into the folder its baton account uses.
 
 Launching
 
@@ -232,7 +245,7 @@ Launching
 
 Sessions
 
-- `baton sessions list [--days <n>] [--stopped] [--here] [--all] [--json]` lists sessions of every profile with their account, newest first. A device column follows the account: `local` for sessions first uploaded from this Mac, the Mac's name otherwise, `origin→last` when another Mac wrote the latest content, `?` when unknown. `--json` adds `device`, `lastDevice` and `local`. It reads `<stateDir>/session-devices.json`, which every sync refreshes.
+- `baton sessions list [--days <n>] [--stopped] [--here] [--all] [--json]` lists sessions of every account with their account, newest first. A device column follows the account: `local` for sessions first uploaded from this Mac, the Mac's name otherwise, `origin→last` when another Mac wrote the latest content, `?` when unknown. `--json` adds `device`, `lastDevice` and `local`. It reads `<stateDir>/session-devices.json`, which every sync refreshes.
 - `baton resume [text] [--account <name>] [--days <n>] [--yes]` picks a session and an account and continues it from the right folder. A session running in the background (`claude --bg`) is stopped first, or opened with `claude attach`, as you choose.
 - `baton sessions init` creates the age key for the bucket. It never overwrites an existing key.
 - `baton sessions sync [--dry-run] [--quiet] [--timestamp]` uploads and downloads transcripts.
@@ -240,7 +253,7 @@ Sessions
 - `baton sessions switch <session-id> [--to <n>] [--root <profile>]` lists a session's branches, or picks the one Claude continues.
 - `baton sessions forget <session-id> [--yes] [--dry-run]` stops syncing a session.
 - `baton sessions backfill-devices --others <device> [--dry-run]` is a one-time command for entries uploaded before devices were tracked: files present on this Mac get this device, the rest get `--others`. Run it once, on the Mac that never downloaded the other Mac's uploads, with `--others` set to the other Mac's name (`baton device`). Entries that already have a device are untouched.
-- `baton sessions syncthing-setup [--dry-run] [--switch]` moves each profile's projects folder into the Syncthing folder and leaves a symlink.
+- `baton sessions syncthing-setup [--dry-run] [--switch]` moves the `projects` folder of `~/.claude` and of each `profile` account into the Syncthing folder and leaves a symlink.
 
 Handoff
 
