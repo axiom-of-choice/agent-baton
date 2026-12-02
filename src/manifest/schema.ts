@@ -23,6 +23,8 @@ export const ConfigSchema = z.object({
   agentShimBin: z.string().min(1).default("agent-shim"),
   sessions: z.object({
     mode: z.enum(["bucket", "syncthing"]).default("bucket"),
+    // Minutes between background syncs installed by `laneswap sessions auto-sync install`.
+    autoSync: z.string().regex(/^[1-9][0-9]*m$/).optional(),
     bucket: z.object({
       endpoint: z.string().url(),
       name: z.string().min(1),

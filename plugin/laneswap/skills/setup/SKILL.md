@@ -137,6 +137,8 @@ R2_SECRET_ACCESS_KEY=...
 
 Then, on the first Mac only, `laneswap sessions init` creates `~/.config/laneswap/sessions.key`. Other Macs need a copy of that same key, by scp or AirDrop. Finish with `laneswap sessions sync --dry-run`, then `laneswap sessions sync`.
 
+Bucket mode syncs at session start and end. For a background sync every N minutes on macOS, set `sessions.autoSync: 15m` and run `laneswap sessions auto-sync install`.
+
 Syncthing: `sessions: {mode: syncthing}`, share the folder (default `~/agent-sync`) in Syncthing, then `laneswap sessions syncthing-setup --dry-run` and the same without `--dry-run`.
 
 ## 9. Another Mac
