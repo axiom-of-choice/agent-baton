@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
 import { addAccount } from "../src/commands/account.js";
 import { fakeRunner, type RunResult } from "../src/shim/runner.js";
@@ -77,6 +78,46 @@ describe("account add", () => {
     expect(text).toContain("# a comment");
     expect(text).toContain("compact: 80");
     expect(text.indexOf("subscription: two")).toBeLessThan(text.indexOf("compact: 80"));
+  });
+
+  it("appends to an unindented accounts list and keeps the file parseable", async () => {
+    const home = makeHome(["subscription: one"]);
+    fs.writeFileSync(manifest(home), "client: alpha\ndirs:\n  - ~/proj\naccounts:\n- subscription: alpha-main\n");
+    const out = await addAccount({ configPath: cfg(home), home, cwd: cwd(home), name: "two", makeRunner: () => fakeRunner({}), spawner: noopSpawner });
+
+    expect(out.lines).toContain("[added] subscription two to client alpha");
+    expect(YAML.parse(fs.readFileSync(manifest(home), "utf8")).accounts).toEqual([
+      { subscription: "alpha-main" },
+      { subscription: "two" },
+    ]);
+  });
+
+  it("leaves an empty accounts list untouched because the schema rejects it", async () => {
+    const home = makeHome(["subscription: one"]);
+    const original = "client: alpha\ndirs:\n  - ~/proj\naccounts: []\n";
+    fs.writeFileSync(manifest(home), original);
+    const out = await addAccount({ configPath: cfg(home), home, cwd: cwd(home), name: "two", makeRunner: () => fakeRunner({}), spawner: noopSpawner });
+
+    expect(out.exitCode).toBe(2);
+    expect(fs.readFileSync(manifest(home), "utf8")).toBe(original);
+  });
+
+  it("keeps comments and a profile budget, adding the entry last", async () => {
+    const home = makeHome(["subscription: one"]);
+    fs.writeFileSync(
+      manifest(home),
+      "# top comment\nclient: alpha\ndirs:\n  - ~/proj\naccounts:\n  # main plan\n  - subscription: one\n  - profile: api\n    budget:\n      dailyUsd: 5\n",
+    );
+    await addAccount({ configPath: cfg(home), home, cwd: cwd(home), name: "two", makeRunner: () => fakeRunner({}), spawner: noopSpawner });
+
+    const text = fs.readFileSync(manifest(home), "utf8");
+    expect(text).toContain("# top comment");
+    expect(text).toContain("# main plan");
+    expect(YAML.parse(text).accounts).toEqual([
+      { subscription: "one" },
+      { profile: "api", budget: { dailyUsd: 5 } },
+      { subscription: "two" },
+    ]);
   });
 
   it("dry-run prints the change and does not write or log in", async () => {
