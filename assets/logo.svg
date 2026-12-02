@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">agent-baton: one terminal-headed agent passes a baton to another</title>
+  <style>
+    .ink { fill: #1f2328; }
+    .torso { stroke: #1f2328; stroke-width: 28; stroke-linecap: round; fill: none; }
+    .limb { stroke: #1f2328; stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .face { stroke: #ffffff; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .stick { stroke: #1a7f37; stroke-width: 18; stroke-linecap: round; fill: none; }
+    .move { stroke: #1a7f37; stroke-width: 6; stroke-linecap: round; fill: none; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #e6edf3; }
+      .torso, .limb { stroke: #e6edf3; }
+      .face { stroke: #0d1117; }
+      .stick, .move { stroke: #3fb950; }
+    }
+  </style>
+
+  <!-- left agent -->
+  <rect class="ink" x="8" y="40" width="68" height="68" rx="16"/>
+  <path class="face" d="M26 60L40 74L26 88M46 91H62"/>
+  <path class="torso" d="M44 134L38 172"/>
+  <path class="limb" d="M38 176L20 226M38 176L60 226M46 140L102 150"/>
+
+  <!-- right agent -->
+  <rect class="ink" x="180" y="40" width="68" height="68" rx="16"/>
+  <path class="face" d="M198 60L212 74L198 88M218 91H234"/>
+  <path class="torso" d="M212 134L218 172"/>
+  <path class="limb" d="M218 176L236 226M218 176L196 226M210 140L154 150"/>
+
+  <!-- baton and motion -->
+  <path class="stick" d="M88 164L168 136"/>
+  <path class="move" d="M104 112H152M118 192H138"/>
+</svg>

@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" width="160" alt="agent-baton logo"></p>
+
 # agent-baton
 
 Pass the baton to the next agent: when one account hits its usage limit, the session moves on to the next. Per-client accounts, MCP servers and skills for Claude Code and opencode. Built on [agent-shim](https://github.com/ExaDev/agent-shim).
@@ -15,6 +17,8 @@ Each client folder gets its own profile: account, MCP servers, skills and instru
 - A SessionStart plugin for Claude Code points at sessions in the folder that stopped on a rate limit.
 - Session sync between Macs, encrypted, through an S3-compatible bucket (Cloudflare R2) or Syncthing.
 - Browse sessions of every profile and resume any of them with any account.
+
+Switching accounts has a cost. The prompt cache belongs to one account, so the account that takes over reads the whole conversation again without it. The first turn after a switch is billed (or counted against the subscription limit) as fresh input for the full history. The longer the session, the more a switch costs. Set `compact` in the client manifest (1 to 99) to compact the session when the account reaches that percent of its quota, which leaves less history to read again. The same applies when you `baton resume` a session with a different account.
 
 ## Requirements
 
