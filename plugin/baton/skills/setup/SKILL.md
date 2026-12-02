@@ -23,21 +23,21 @@ If agent-shim is missing, install it with `npm i -g agent-shim`. If it is older 
 From npm:
 
 ```sh
-npm i -g @axiom-of-choice/baton
+npm i -g agent-baton
 ```
 
 Or from the repo, when the user wants an unreleased version:
 
 ```sh
-git clone https://github.com/axiom-of-choice/baton.git
-cd baton && npm install && npm run build && npm link
+git clone https://github.com/axiom-of-choice/agent-baton.git
+cd agent-baton && npm install && npm run build && npm link
 ```
 
 Then the plugin:
 
 ```sh
-claude plugin marketplace add axiom-of-choice/baton
-claude plugin install baton@baton
+claude plugin marketplace add axiom-of-choice/agent-baton
+claude plugin install baton@agent-baton
 ```
 
 ## 3. Write the config

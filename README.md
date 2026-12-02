@@ -1,6 +1,10 @@
-# baton
+# agent-baton
 
-Per-client profiles for Claude Code and opencode, on top of [agent-shim](https://github.com/ExaDev/agent-shim).
+Pass the baton to the next agent: when one account hits its usage limit, the session moves on to the next. Per-client accounts, MCP servers and skills for Claude Code and opencode. Built on [agent-shim](https://github.com/ExaDev/agent-shim).
+
+![Relay: client folder, baton run, alpha-main hits its usage limit and passes the baton to alpha-second, then the ~/.claude-api profile when the pool is out](assets/relay.svg)
+
+The command is `baton`.
 
 agent-shim keeps several Claude accounts side by side and switches between them. A subscription is an agent-shim identity that signs in with a Claude account.
 
@@ -27,9 +31,9 @@ From nothing to `baton run` for one client with one subscription. Replace `alpha
 
    ```sh
    npm i -g agent-shim
-   npm i -g @axiom-of-choice/baton
-   claude plugin marketplace add axiom-of-choice/baton
-   claude plugin install baton@baton
+   npm i -g agent-baton
+   claude plugin marketplace add axiom-of-choice/agent-baton
+   claude plugin install baton@agent-baton
    ```
 
    To install baton from a clone instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
