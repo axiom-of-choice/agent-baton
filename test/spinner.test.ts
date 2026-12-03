@@ -89,4 +89,36 @@ describe("spinner", () => {
     await expect(withSpinner("x", async () => 7, { stream })).resolves.toBe(7);
     expect(written(write).at(-1)).toBe("\r\x1b[2K\x1b[?25h");
   });
+
+  it("print clears the spinner line, writes the line to out and redraws", () => {
+    const { stream, write } = fakeStream();
+    const out = fakeStream();
+    const s = startSpinner("work", { stream, out: out.stream });
+    write.mockClear();
+    s.print("[upload] a");
+    expect(written(write)).toEqual(["\r\x1b[2K", "\r\x1b[2K⠋ work"]);
+    expect(written(out.write)).toEqual(["[upload] a\n"]);
+    s.stop();
+  });
+
+  it("print after stop writes the line without redrawing", () => {
+    const { stream, write } = fakeStream();
+    const out = fakeStream();
+    const s = startSpinner("work", { stream, out: out.stream });
+    s.stop();
+    write.mockClear();
+    s.print("late");
+    expect(written(write)).toEqual(["\r\x1b[2K"]);
+    expect(written(out.write)).toEqual(["late\n"]);
+  });
+
+  it("a disabled spinner prints only the line, with no terminal codes", () => {
+    const { stream, write } = fakeStream(false);
+    const out = fakeStream(false);
+    const s = startSpinner("work", { stream, out: out.stream });
+    s.print("[download] b");
+    s.stop();
+    expect(write).not.toHaveBeenCalled();
+    expect(written(out.write)).toEqual(["[download] b\n"]);
+  });
 });

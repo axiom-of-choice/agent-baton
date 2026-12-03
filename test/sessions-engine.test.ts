@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decrypt, encrypt, generateKey, objectName } from "../src/sessions/crypto.js";
-import { backfillDevices, forgetSession, syncRoots, throughSymlink, type Action } from "../src/sessions/engine.js";
+import { backfillDevices, forgetSession, syncRoots, throughSymlink, type Action, type SyncProgress } from "../src/sessions/engine.js";
 import { switchBranch } from "../src/sessions/merge.js";
 import { memoryStore, type Store } from "../src/sessions/store.js";
 
@@ -761,6 +761,64 @@ describe("syncRoots", () => {
       expect(readState(A)[rel(SID2)]).toEqual(stateBefore[rel(SID2)]);
       expect(Object.keys(readState(A))).not.toContain(rel(SID3));
       await consistent(inner);
+    });
+
+    it("reports each non-same action once through onAction, even when the manifest write is retried", async () => {
+      const { inner, A, B } = await twoSessions();
+      put(jsonl(A, SID), "a1\na2\n");
+      put(jsonl(A, SID2), "b1\nb2\n");
+      let raced = false;
+      const racing: Store = {
+        get: (n) => inner.get(n),
+        list: (p) => inner.list(p),
+        async put(name, data, cond) {
+          if (name === mname() && !raced) {
+            raced = true;
+            put(jsonl(B, SID3), "c1\n");
+            await sync(B, inner, { only: only(SID3) });
+          }
+          return inner.put(name, data, cond);
+        },
+      };
+      const seen: Action[] = [];
+      const res = await syncRoots({
+        roots: [{ profile: ".claude", dir: A.dir }],
+        store: racing,
+        key,
+        device: A.name,
+        stateFile: A.state,
+        dryRun: false,
+        nowIso: "2026-11-23T15:41:56.123Z",
+        onAction: (a) => seen.push(a),
+      });
+      expect(raced).toBe(true);
+      expect(kinds(seen).sort()).toEqual(kinds(res.filter((a) => a.kind !== "same")).sort());
+      expect(new Set(seen.map((a) => a.rel)).size).toBe(seen.length);
+      expect(seen.every((a) => a.kind !== "same")).toBe(true);
+    });
+
+    it("onProgress reaches done === total in the read and compare phases", async () => {
+      const store = memoryStore();
+      const A = mac("A");
+      put(jsonl(A, SID), "a1\n");
+      put(jsonl(A, SID2), "b1\n");
+      const seen: SyncProgress[] = [];
+      await syncRoots({
+        roots: [{ profile: ".claude", dir: A.dir }],
+        store,
+        key,
+        device: A.name,
+        stateFile: A.state,
+        dryRun: false,
+        nowIso: "2026-11-23T15:41:56.123Z",
+        onProgress: (p) => seen.push(p),
+      });
+      for (const phase of ["read", "compare"] as const) {
+        const ps = seen.filter((p) => p.phase === phase);
+        expect(ps.length).toBeGreaterThan(0);
+        expect(ps.at(-1)).toEqual({ phase, done: 2, total: 2 });
+        expect(ps.map((p) => p.done)).toEqual([...ps.map((p) => p.done)].sort((x, y) => x - y));
+      }
     });
 
     it("writes nothing when no file passes the filter", async () => {

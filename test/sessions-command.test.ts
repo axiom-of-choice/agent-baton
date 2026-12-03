@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runSessions, type SessionsRequest } from "../src/commands/sessions.js";
 import { decrypt, encrypt, objectName } from "../src/sessions/crypto.js";
 import { mergeTranscripts } from "../src/sessions/merge.js";
@@ -174,6 +174,59 @@ describe("sync", () => {
     expect(await store.list("")).toEqual([]);
     expect(existsSync(path.join(state, "sessions-state.json"))).toBe(false);
     expect((await run("sync", { quiet: true }, store)).lines).toEqual([]);
+  });
+
+  describe("live mode", () => {
+    const fakeTty = () => {
+      const write = vi.fn();
+      return { stream: { isTTY: true, write } as unknown as NodeJS.WriteStream, write };
+    };
+    const text = (write: ReturnType<typeof vi.fn>) => write.mock.calls.map((c) => String(c[0])).join("");
+    const setup = async () => {
+      writeConfig(bucketYaml());
+      writeCreds();
+      await run("init");
+      put(path.join(home, ".claude", "projects", "p1", "a.jsonl"), "one\n");
+    };
+
+    it("prints action lines through the spinner and keeps them out of lines", async () => {
+      await setup();
+      const err = fakeTty();
+      const out = fakeTty();
+      let t = 0;
+      const now = () => (t += 100); // past the redraw throttle on every update
+      const r = await run("sync", { dryRun: true, isTTY: true, spinnerOptions: { stream: err.stream, out: out.stream, now } });
+      expect(r.lines).toEqual(["dry run: 1 uploaded, 0 downloaded, 0 merged, 0 conflicts, 0 unchanged"]);
+      expect(text(out.write)).toBe("[upload] .claude/p1/a.jsonl\n");
+      expect(text(err.write)).toContain("reading local files 1/1");
+      expect(text(err.write)).toContain("syncing 1/1 \u00b7 1 up, 0 down");
+      expect(text(err.write).endsWith("\x1b[?25h")).toBe(true);
+    });
+
+    it.each([
+      ["quiet", { quiet: true }, []],
+      ["timestamp", { timestamp: true }, null],
+      ["no TTY", { isTTY: false }, null],
+    ] as const)("is off with %s: same lines as before and no spinner output", async (_n, extra, expected) => {
+      await setup();
+      const err = fakeTty();
+      const out = fakeTty();
+      const r = await run("sync", { dryRun: true, isTTY: true, spinnerOptions: { stream: err.stream, out: out.stream }, ...extra });
+      expect(err.write).not.toHaveBeenCalled();
+      expect(out.write).not.toHaveBeenCalled();
+      if (expected) expect(r.lines).toEqual(expected);
+      else expect(r.lines.join("\n")).toContain("[upload] .claude/p1/a.jsonl");
+    });
+
+    it("a spinner owned by the caller gets progress and no live lines", async () => {
+      await setup();
+      const spinner = { update: vi.fn(), print: vi.fn(), stop: vi.fn() };
+      const r = await run("sync", { dryRun: true, isTTY: true, spinner });
+      expect(r.lines[0]).toBe("[upload] .claude/p1/a.jsonl");
+      expect(spinner.print).not.toHaveBeenCalled();
+      expect(spinner.update).toHaveBeenCalledWith("syncing 1/1 \u00b7 1 up, 0 down");
+      expect(spinner.stop).not.toHaveBeenCalled();
+    });
   });
 
   it("prints conflicts even with --quiet", async () => {
