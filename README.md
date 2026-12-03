@@ -293,7 +293,7 @@ Sessions
 - `laneswap sessions init` creates the age key for the bucket. It never overwrites an existing key.
 - `laneswap sessions sync [--dry-run] [--quiet] [--timestamp]` uploads and downloads transcripts.
 - `laneswap sessions status` shows mode, roots and counts.
-- `laneswap sessions auto-sync install|uninstall|status [--config <path>]` runs `sessions sync` every `sessions.autoSync` minutes with a macOS LaunchAgent (`~/Library/LaunchAgents/app.laneswap.sessions-sync.plist`). `install` needs `sessions.mode: bucket` and `sessions.autoSync` (for example `15m`).
+- `laneswap sessions auto-sync install [--every <N>m]|uninstall|status [--config <path>]` runs `sessions sync` every `sessions.autoSync` minutes with a macOS LaunchAgent (`~/Library/LaunchAgents/app.laneswap.sessions-sync.plist`). `install` needs `sessions.mode: bucket`; `--every 15m` writes `sessions.autoSync` into the config (comments are kept) before installing, and without it the existing `sessions.autoSync` is used. `uninstall` also removes `sessions.autoSync` from the config, which every Mac that uses it shares.
 - `laneswap sessions switch <session-id> [--to <n>] [--root <profile>]` lists a session's branches, or picks the one Claude continues.
 - `laneswap sessions forget <session-id> [--yes] [--dry-run]` stops syncing a session.
 - `laneswap sessions backfill-devices --others <device> [--dry-run]` is a one-time command for entries uploaded before devices were tracked: files present on this Mac get this device, the rest get `--others`. Run it once, on the Mac that never downloaded the other Mac's uploads, with `--others` set to the other Mac's name (`laneswap device`). Entries that already have a device are untouched.
@@ -313,7 +313,7 @@ Usage
 
 ## Session sync
 
-- When it runs, bucket mode: at session start (`laneswap handoff read`) and at session end (the plugin's SessionEnd hook runs `laneswap sessions sync-detached`), each as a detached `laneswap sessions sync --quiet --timestamp` that never blocks the session. With `autoSync: 15m` under `sessions:` and `laneswap sessions auto-sync install`, a macOS LaunchAgent also runs it every 15 minutes; `laneswap sync` reminds you when `autoSync` is set and the LaunchAgent is missing or on another interval. In Syncthing mode none of this runs; Syncthing moves the files itself. You can still run `laneswap sessions sync` by hand.
+- When it runs, bucket mode: at session start (`laneswap handoff read`) and at session end (the plugin's SessionEnd hook runs `laneswap sessions sync-detached`), each as a detached `laneswap sessions sync --quiet --timestamp` that never blocks the session. With `laneswap sessions auto-sync install --every 15m`, a macOS LaunchAgent also runs it every 15 minutes; `laneswap sync` reminds you when `autoSync` is set and the LaunchAgent is missing or on another interval. In Syncthing mode none of this runs; Syncthing moves the files itself. You can still run `laneswap sessions sync` by hand.
 - Every run, hook or LaunchAgent, appends to `<stateDir>/sessions-sync.log`.
 - Two syncs on one Mac never overlap: a second one exits at once.
 - Content is encrypted with age. Object names are HMACs, so the bucket shows no session ids or paths.

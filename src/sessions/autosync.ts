@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import YAML from "yaml";
 import { loadLanes } from "../commands/lanes.js";
 import type { Runner } from "../shim/runner.js";
 
@@ -17,6 +18,8 @@ export type AutoSyncRequest = {
   nodePath: string;
   cliPath: string;
   launchctl: Runner;
+  // Value of --every on install; written to sessions.autoSync before installing.
+  every?: string;
 };
 
 export type AutoSyncResult = { lines: string[]; exitCode: number };
@@ -75,6 +78,19 @@ const readPlist = (home: string): string | undefined => {
   }
 };
 
+// Same pattern as sessions.autoSync in src/manifest/schema.ts.
+const EVERY_RE = /^[1-9][0-9]*m$/;
+
+// Writes in place with writeFileSync: the config is usually a symlink into another folder, and a rename would replace the link.
+function editConfig(file: string, edit: (doc: YAML.Document) => boolean): boolean {
+  const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
+  const firstError = doc.errors[0];
+  if (firstError) throw new Error(firstError.message);
+  if (!edit(doc)) return false;
+  fs.writeFileSync(file, doc.toString());
+  return true;
+}
+
 const minutesOf = (autoSync: string): number => Number.parseInt(autoSync, 10);
 
 // Printed by `laneswap sync` when sessions.autoSync is set but the LaunchAgent is missing or on another interval.
@@ -103,20 +119,60 @@ export async function runAutoSync(req: AutoSyncRequest): Promise<AutoSyncResult>
   }
 
   if (req.action === "uninstall") {
-    if (readPlist(req.home) === undefined) return { lines: ["not installed"], exitCode: 0 };
-    await req.launchctl.run(["bootout", domain]);
-    fs.rmSync(file, { force: true });
-    return { lines: ["[removed]"], exitCode: 0 };
+    const lines: string[] = [];
+    if (readPlist(req.home) === undefined) {
+      lines.push("not installed");
+    } else {
+      await req.launchctl.run(["bootout", domain]);
+      fs.rmSync(file, { force: true });
+      lines.push("[removed]");
+    }
+    // A missing or unreadable config has no key to remove.
+    let removedKey = false;
+    try {
+      removedKey = editConfig(req.configPath, (doc) => doc.deleteIn(["sessions", "autoSync"]));
+    } catch {
+      removedKey = false;
+    }
+    if (removedKey) {
+      lines.push(`removed sessions.autoSync from ${req.configPath} (the config is shared by every Mac that uses it)`);
+    }
+    return { lines, exitCode: 0 };
   }
 
   if (req.platform !== "darwin") return fail("auto-sync is only available on macOS");
-  const loaded = loadLanes(req.configPath, req.home);
+  if (req.every !== undefined && !EVERY_RE.test(req.every)) {
+    return fail(`--every must be minutes like 15m, got "${req.every}"`);
+  }
+  let loaded = loadLanes(req.configPath, req.home);
   if (!loaded.ok) return fail(`${loaded.kind}: ${loaded.path}: ${loaded.detail.split("\n")[0]}`);
-  const sessions = loaded.config.sessions;
-  if (sessions?.autoSync === undefined) return fail("set sessions.autoSync (for example 15m) first");
-  if ((sessions.mode ?? "bucket") !== "bucket") return fail("auto-sync needs sessions.mode bucket");
+  if ((loaded.config.sessions?.mode ?? "bucket") !== "bucket") return fail("auto-sync needs sessions.mode bucket");
+  if (req.every === undefined && loaded.config.sessions?.autoSync === undefined) {
+    return fail("pass --every <minutes>m (for example --every 15m)");
+  }
 
-  const minutes = minutesOf(sessions.autoSync);
+  if (req.every !== undefined) {
+    const every = req.every;
+    const original = fs.readFileSync(req.configPath, "utf8");
+    try {
+      editConfig(req.configPath, (doc) => {
+        doc.setIn(["sessions", "autoSync"], every);
+        return true;
+      });
+    } catch (err) {
+      return fail(`could not write sessions.autoSync to ${req.configPath}: ${(err as Error).message}`);
+    }
+    loaded = loadLanes(req.configPath, req.home);
+    if (!loaded.ok) {
+      // The edit made the config invalid (for example no sessions.bucket): put the original back.
+      fs.writeFileSync(req.configPath, original);
+      return fail(`${loaded.kind}: ${loaded.path}: ${loaded.detail.split("\n")[0]}`);
+    }
+  }
+  const autoSync = loaded.config.sessions?.autoSync;
+  if (autoSync === undefined) return fail("pass --every <minutes>m (for example --every 15m)");
+
+  const minutes = minutesOf(autoSync);
   const logPath = path.join(loaded.stateDir, "sessions-sync.log");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, launchAgentPlist({
