@@ -2,7 +2,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runSessions, type SessionsRequest } from "../src/commands/sessions.js";
+import { runSessions, sessionLines, type SessionsRequest } from "../src/commands/sessions.js";
+import type { Listed } from "../src/sessions/list.js";
 import { decrypt, encrypt, objectName } from "../src/sessions/crypto.js";
 import { mergeTranscripts } from "../src/sessions/merge.js";
 import { fakeRunner } from "../src/shim/runner.js";
@@ -634,9 +635,9 @@ describe("list", () => {
     expect(out.exitCode).toBe(0);
     expect(out.lines).toHaveLength(4);
     expect(out.lines[0]).toBe("── ~/gone (moved) ──");
-    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {5}\? {2}LIMIT {2}A title {2}bbbbbbbb$/);
+    expect(out.lines[1]).toMatch(/^bbbbbbbb {2}\d\d-\d\d \d\d:\d\d {2}bravo {5}\? {2}LIMIT {2}A title$/);
     expect(out.lines[2]).toBe("── ~/proj ──");
-    expect(out.lines[3]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}\? {9}first {2}aaaaaaaa$/);
+    expect(out.lines[3]).toMatch(/^aaaaaaaa {2}\d\d-\d\d \d\d:\d\d {2}personal {2}\? {9}first$/);
   });
 
   it("puts the group of the current folder first, with (current) in its header", async () => {
@@ -717,7 +718,7 @@ describe("list", () => {
     const { makeRunner } = setup();
     const out = await req({ makeRunner, here: true, cwd: path.join(home, "proj") });
     expect(out.lines).toHaveLength(2);
-    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}\? {2}first {2}aaaaaaaa$/);
+    expect(out.lines[1]).toMatch(/^aaaaaaaa {2}\d\d-\d\d \d\d:\d\d {2}personal {2}\? {2}first$/);
   });
 
   it("shows a long folder in full in its group header", async () => {
@@ -736,7 +737,7 @@ describe("list", () => {
     put(path.join(home, "id", "bravo", "sessions", "77.json"), JSON.stringify({ pid: 77, sessionId: "bbbbbbbb-2222", cwd: "/x" }));
     put(path.join(home, "id", "bravo", "sessions", "78.json"), JSON.stringify({ pid: 78, sessionId: "aaaaaaaa-1111" }));
     const out = await req({ makeRunner, isAlive: (pid) => pid === 77 });
-    expect(out.lines[1]).toMatch(/bravo {5}\? {2}LIMIT {2}OPEN {2}A title/);
+    expect(out.lines[1]).toMatch(/bravo {5}\? {2}LIMIT OPEN {2}A title/);
     expect(out.lines[3]).not.toContain("OPEN");
     const json = JSON.parse((await req({ makeRunner, json: true, isAlive: (pid) => pid === 77 })).lines[0]!);
     expect(json[0].openPid).toBe(77);
@@ -767,10 +768,10 @@ describe("list", () => {
       [rel("44444444-d")]: { lastDevice: "mac-b" },
     };
 
-    it("shows local, another device, origin→last and ? right after the account", async () => {
+    it("shows local, another device, origin→last and ? after the account", async () => {
       const { makeRunner } = synced(CACHE);
       const out = await req({ makeRunner });
-      const col = (id: string) => /^\S+ \S+ {2}\S+ +(\S+) /.exec(out.lines.find((l) => l.includes(id))!)![1];
+      const col = (id: string) => out.lines.find((l) => l.includes(id))!.split("  ")[3]!.trim();
       expect(col("11111111")).toBe("local");
       expect(col("22222222")).toBe("mac-b");
       expect(col("33333333")).toBe("mac-b→local");
@@ -780,7 +781,7 @@ describe("list", () => {
     it("shows ? for every session when there is no cache", async () => {
       const { makeRunner } = synced(undefined);
       const out = await req({ makeRunner });
-      expect(out.lines.find((l) => l.includes("11111111"))).toMatch(/\d\d:\d\d {2}\? {2}\? {2}11111111/);
+      expect(out.lines.find((l) => l.includes("11111111"))).toMatch(/^11111111 {2}\d\d-\d\d \d\d:\d\d {2}\S+ {2}\? {2}/);
       const data = JSON.parse((await req({ makeRunner, json: true })).lines[0]!);
       expect(data[0]).toMatchObject({ device: null, lastDevice: null, local: false });
     });
@@ -963,5 +964,45 @@ describe("sync then list", () => {
     expect(by(here, "bbbbbbbb")).toMatchObject({ device: "mac-a", lastDevice: "mac-a", local: true });
     const other = await list({ LANESWAP_DEVICE: "mac-b" });
     expect(by(other, "aaaaaaaa")).toMatchObject({ device: "mac-a", local: false });
+  });
+});
+
+describe("sessionLines", () => {
+  const item = (o: Partial<Listed>): Listed =>
+    ({ sessionId: "abcdef12-3456", lastTimestamp: "2026-11-23T09:00:00.000Z", account: "personal", device: "mac-a", lastDevice: "mac-a", title: "a title", ...o }) as Listed;
+
+  it("puts the id first, then time, account, device, marks and title", () => {
+    const [line] = sessionLines([item({ device: "mac-b", lastDevice: "mac-b", stopped: {} as Listed["stopped"] })], "mac-a");
+    expect(line).toMatch(/^abcdef12 {2}\d\d-\d\d \d\d:\d\d {2}personal {2}mac-b {2}LIMIT {2}a title$/);
+  });
+
+  it("shows local and mac-b, aligned", () => {
+    const lines = sessionLines([item({ sessionId: "11111111-x" }), item({ sessionId: "22222222-x", device: "mac-b", lastDevice: "mac-b" })], "mac-a");
+    expect(lines[0]).toMatch(/^11111111 {2}\d\d-\d\d \d\d:\d\d {2}personal {2}local {2}a title$/);
+    expect(lines[1]).toMatch(/^22222222 {2}\d\d-\d\d \d\d:\d\d {2}personal {2}mac-b {2}a title$/);
+    expect(lines[0]!.indexOf("a title")).toBe(lines[1]!.indexOf("a title"));
+  });
+
+  it("cuts the title to the terminal width, ending in an ellipsis", () => {
+    const [line] = sessionLines([item({ account: "p", title: "x".repeat(100) })], "mac-a", { width: 60 });
+    expect(line!.length).toBeLessThanOrEqual(58);
+    expect(line!.endsWith("…")).toBe(true);
+  });
+
+  it("keeps at least 20 characters of title on a narrow terminal", () => {
+    const [line] = sessionLines([item({ title: "x".repeat(100) })], "mac-a", { width: 20 });
+    expect(line!.split("  ").at(-1)).toHaveLength(20);
+  });
+
+  it("cuts the title to 80 characters without a width", () => {
+    const [line] = sessionLines([item({ title: "x".repeat(100) })], "mac-a");
+    const title = line!.split("  ").at(-1)!;
+    expect(title).toHaveLength(80);
+    expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("joins LIMIT and BG in one column", () => {
+    const [line] = sessionLines([item({ stopped: {} as Listed["stopped"], openPid: 5, openJob: "j" } as Partial<Listed>)], "mac-a");
+    expect(line).toContain("  LIMIT BG  ");
   });
 });

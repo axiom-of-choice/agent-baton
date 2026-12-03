@@ -213,26 +213,32 @@ const pad2 = (n: number): string => String(n).padStart(2, "0");
 
 export { tilde };
 
-const FOLDER_MAX = 50;
+const TITLE_MAX = 80;
+const TITLE_MIN = 20;
+const CURSOR_WIDTH = 2; // the "❯ " the picker prepends
 
-// MM-DD HH:mm  account  device  LIMIT  OPEN  MERGED  folder  title  id8
-// With `folder: false` the folder column is left out (the caller shows it as a group header).
-export function sessionLines(list: Listed[], home: string, thisDevice: string, o: { folder?: boolean } = {}): string[] {
-  const withFolder = o.folder ?? true;
+// id8  MM-DD HH:mm  account  device  LIMIT OPEN MERGED  title
+// The folder is shown as a group header by the callers.
+export function sessionLines(list: Listed[], thisDevice: string, o: { width?: number } = {}): string[] {
   const rows = list.map((l) => {
     const d = new Date(l.lastTimestamp ?? "");
     const when = Number.isNaN(d.getTime())
       ? "--:--"
       : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-    let folder = l.folder === undefined ? "?" : `${tilde(l.folder, home)}${l.cwdExists ? "" : " (moved)"}`;
-    if (folder.length > FOLDER_MAX) folder = `…${folder.slice(-(FOLDER_MAX - 1))}`;
-    const cols = [when, l.account, deviceLabel(l.device, l.lastDevice, thisDevice), l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : l.openJob === undefined ? "OPEN" : "BG", l.merged === undefined ? "" : "MERGED"];
-    return { cols: withFolder ? [...cols, folder] : cols, tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
+    const marks = [l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : l.openJob === undefined ? "OPEN" : "BG", l.merged === undefined ? "" : "MERGED"];
+    return {
+      cols: [l.sessionId.slice(0, 8), when, l.account, deviceLabel(l.device, l.lastDevice, thisDevice), marks.filter(Boolean).join(" ")],
+      title: l.title ?? l.firstUserText ?? "",
+    };
   });
-  const widths = (withFolder ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4, 5]).map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
-  return rows.map((r) =>
-    [...r.cols.map((c, i) => c.padEnd(widths[i]!)).filter((_, i) => widths[i]! > 0), ...r.tail].join("  "),
-  );
+  const widths = [0, 1, 2, 3, 4].map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
+  return rows.map((r) => {
+    const prefix = r.cols.map((c, i) => c.padEnd(widths[i]!)).filter((_, i) => widths[i]! > 0);
+    const max = o.width === undefined ? TITLE_MAX : Math.max(TITLE_MIN, o.width - CURSOR_WIDTH - prefix.join("  ").length - 2);
+    const flat = oneLine(r.title, max + 1);
+    const title = flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+    return (title === "" ? prefix : [...prefix, title]).join("  ");
+  });
 }
 
 // Projects folders of every agent-shim identity and every profile account.
@@ -321,7 +327,7 @@ async function listCommand(
   if (req.json) return { lines: [JSON.stringify(out, null, 2)], exitCode: 0 };
   const here = req.cwd ?? process.cwd();
   const groups = groupByFolder(out, fs.existsSync(here) ? fs.realpathSync(here) : here);
-  const rows = sessionLines(groups.flatMap((g) => g.sessions), req.home, deviceName(req.env), { folder: false });
+  const rows = sessionLines(groups.flatMap((g) => g.sessions), deviceName(req.env), { width: process.stdout.isTTY ? process.stdout.columns : undefined });
   let next = 0;
   const lines = groups.flatMap((g) => [groupHeader(g, req.home), ...rows.slice(next, (next += g.sessions.length))]);
   return { lines, exitCode: 0 };

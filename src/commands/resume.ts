@@ -106,7 +106,7 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     const groups = groupByFolder(all, here);
     const ordered = groups.flatMap((g) => g.sessions);
     // Labels are aligned over the whole list so the columns line up across groups.
-    const labels = sessionLines(ordered, req.home, deviceName(req.env), { folder: false });
+    const labels = sessionLines(ordered, deviceName(req.env), { width: process.stdout.columns });
     const headers = groups.flatMap((g) => g.sessions.map(() => groupHeader(g, req.home)));
     const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l, group: headers[i]! })));
 
