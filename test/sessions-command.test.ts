@@ -107,6 +107,30 @@ describe("sync", () => {
     expect(r.lines[0]).toMatch(/permissions 600/);
   });
 
+  it("sync --session syncs only that session's files", async () => {
+    writeConfig(bucketYaml(), [{ lane: "c", dirs: [], agents: ["claude"], accounts: [{ kind: "profile", configDir: path.join(home, ".claude") }] }]);
+    writeCreds();
+    await run("init");
+    put(path.join(home, ".claude", "projects", "p1", "aaaa-1.jsonl"), "one\n");
+    put(path.join(home, ".claude", "projects", "p1", "aaaa-1", "subagents", "x.jsonl"), "sub\n");
+    put(path.join(home, ".claude", "projects", "p1", "bbbb-2.jsonl"), "two\n");
+    const store = memoryStore();
+    const r = await run("sync", { sessionId: "aaaa-1" }, store);
+    expect(r.exitCode).toBe(0);
+    expect(r.lines.filter((l) => l.startsWith("[upload]")).sort()).toEqual([
+      "[upload] .claude/p1/aaaa-1.jsonl",
+      "[upload] .claude/p1/aaaa-1/subagents/x.jsonl",
+    ]);
+    expect((await run("sync", {}, store)).lines).toContain("[upload] .claude/p1/bbbb-2.jsonl");
+  });
+
+  it("sync --session with an empty id fails", async () => {
+    writeConfig(bucketYaml());
+    writeCreds();
+    await run("init");
+    expect(await run("sync", { sessionId: "" })).toEqual({ lines: ["--session needs a session id"], exitCode: 1 });
+  });
+
   it("syncs two profiles (deduped, existing only) through the injected store", async () => {
     const gcp = path.join(home, ".claude-gcp");
     const lanes = [

@@ -81,6 +81,56 @@ function req(over: Partial<ResumeRequest> = {}): ResumeRequest {
   };
 }
 
+const withBucket = () =>
+  fs.appendFileSync(path.join(home, "config.yaml"), `sessions:\n  mode: bucket\n  bucket:\n    endpoint: https://x.example.com\n    name: b\n    credentialsFile: ${home}/creds\n    keyFile: ${home}/sessions.key\n`);
+
+describe("resume sync", () => {
+  const ok = { lines: [], exitCode: 0 };
+
+  it("syncs only the chosen session before launching", async () => {
+    withBucket();
+    session(ID, proj);
+    const order: string[] = [];
+    const syncSession = vi.fn(async (id: string) => (order.push(`sync:${id}`), ok));
+    const spawn = vi.fn(() => (order.push("launch"), fakeSpawn()()));
+    expect(await resume(req({ syncSession, spawn: spawn as never }), quiet)).toBe(0);
+    expect(syncSession).toHaveBeenCalledExactlyOnceWith(ID);
+    expect(order).toEqual([`sync:${ID}`, "launch"]);
+  });
+
+  it("warns and still launches when the sync fails or throws", async () => {
+    withBucket();
+    session(ID, proj);
+    const failing = async () => ({ lines: ["boom"], exitCode: 1 });
+    const throwing = async (): Promise<never> => {
+      throw new Error("net down");
+    };
+    for (const syncSession of [failing, throwing]) {
+      const spawn = fakeSpawn();
+      const lines: string[] = [];
+      const err = { write: (s: string) => (lines.push(s), true) } as unknown as NodeJS.WriteStream;
+      expect(await resume(req({ syncSession, spawn: spawn as never }), err)).toBe(0);
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(lines.join("")).toMatch(/warning: could not sync session 11111111: (boom|net down); continuing with the local copy/);
+    }
+  });
+
+  it("--no-sync skips it", async () => {
+    withBucket();
+    session(ID, proj);
+    const syncSession = vi.fn(async () => ok);
+    await resume(req({ syncSession, noSync: true }), quiet);
+    expect(syncSession).not.toHaveBeenCalled();
+  });
+
+  it("does not sync without a bucket in the config", async () => {
+    session(ID, proj);
+    const syncSession = vi.fn(async () => ok);
+    await resume(req({ syncSession }), quiet);
+    expect(syncSession).not.toHaveBeenCalled();
+  });
+});
+
 describe("resume", () => {
   it("launches the chosen session with the chosen account from its folder and logs the launch", async () => {
     session(ID, proj);

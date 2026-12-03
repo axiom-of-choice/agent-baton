@@ -4,7 +4,7 @@ import { branchesOf, switchBranch } from "../sessions/merge.js";
 import { generateKey } from "../sessions/crypto.js";
 import { checkFormat, SUPPORTED_FORMAT } from "../sessions/format.js";
 import { deviceName } from "../device.js";
-import { backfillDevices, forgetSession, forgottenDir, readDeviceCache, type Root, scan, syncRoots } from "../sessions/engine.js";
+import { backfillDevices, belongsTo, forgetSession, forgottenDir, readDeviceCache, type Root, scan, syncRoots } from "../sessions/engine.js";
 import { realRunner } from "../shim/runner.js";
 import { readCredentials, s3Store, type Store } from "../sessions/store.js";
 import { canonicalPath, resolvePath } from "../paths.js";
@@ -548,11 +548,13 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
     }
   }
 
+  if (req.sub === "sync" && req.sessionId === "") return fail("--session needs a session id");
   const nowIso = (req.now ?? (() => new Date()))().toISOString();
   let actions;
   try {
     if (!req.dryRun) for (const r of roots) if (r.missing) fs.mkdirSync(r.link);
     actions = await syncRoots({
+      only: req.sessionId === undefined ? undefined : (rel) => belongsTo(rel, req.sessionId as string),
       roots,
       store,
       key,
