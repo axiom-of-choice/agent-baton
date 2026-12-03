@@ -13,6 +13,7 @@ import type { Store } from "./sessions/store.js";
 import { resume } from "./commands/resume.js";
 import { login, type Spawner } from "./commands/login.js";
 import { addAccount } from "./commands/account.js";
+import { runConfig } from "./commands/config.js";
 import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { handoffNote } from "./commands/handoff-note.js";
@@ -457,6 +458,40 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
     });
 }
 
+function addConfigCommand(program: Command, deps: CliDeps): void {
+  const config = program.command("config").description("read and edit the global config file (comments are kept)");
+  const configOption = ["--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)"] as const;
+  const finish = (opts: { config?: string }, req: { action: "get" | "set" | "unset" | "path"; key?: string; value?: string }) => {
+    const out = runConfig({ ...req, configPath: resolveConfigPath(opts.config, deps.env, deps.home) });
+    for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+    process.exitCode = out.exitCode;
+  };
+  config
+    .command("path")
+    .description("print the config file path, and where it points when it is a symlink")
+    .option(...configOption)
+    .action((opts: { config?: string }) => finish(opts, { action: "path" }));
+  config
+    .command("get")
+    .description("print a value with the schema defaults applied")
+    .argument("<key>", "dotted key, for example sessions.autoSync")
+    .option(...configOption)
+    .action((key: string, opts: { config?: string }) => finish(opts, { action: "get", key }));
+  config
+    .command("set")
+    .description("set a value; it is checked against the schema and rolled back if invalid")
+    .argument("<key>", "dotted key, for example usageWarnAt")
+    .argument("<value>", "YAML scalar: 0.5 is a number, true a boolean, 15m text")
+    .option(...configOption)
+    .action((key: string, value: string, opts: { config?: string }) => finish(opts, { action: "set", key, value }));
+  config
+    .command("unset")
+    .description("remove a key from the config file")
+    .argument("<key>", "dotted key, for example sessions.autoSync")
+    .option(...configOption)
+    .action((key: string, opts: { config?: string }) => finish(opts, { action: "unset", key }));
+}
+
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
@@ -517,6 +552,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   addImportSessionsCommand(program, deps);
   addSessionsCommand(program, deps);
   addResumeCommand(program, deps);
+  addConfigCommand(program, deps);
   program
     .command("instructions")
     .description("step-by-step guides: recovering a session, setting up another Mac")
