@@ -31,6 +31,20 @@ describe("buildLaunch", () => {
     });
   });
 
+  it("pinned subscription launches without a lane", () => {
+    expect(buildLaunch({ ...common, lane: undefined, agent: "claude", account: sub, pinned: true })).toEqual({
+      cmd: "/bin/agent-shim",
+      args: ["run", "@i1", "--no-pause", "-p", "hi"],
+      env: {},
+    });
+  });
+
+  it("pool launch without a lane throws", () => {
+    expect(() => buildLaunch({ ...common, lane: undefined, agent: "claude", account: sub })).toThrow(
+      "no lane for this folder",
+    );
+  });
+
   it("pinned profile still uses CLAUDE_CONFIG_DIR", () => {
     expect(buildLaunch({ ...common, lane: base, agent: "claude", account: prof, pinned: true }).cmd).toBe("claude");
   });
