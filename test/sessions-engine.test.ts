@@ -44,7 +44,7 @@ const put = (p: string, s: string) => {
 const files = (m: Mac) =>
   readdirSync(path.join(m.dir, PROJ)).filter((f) => f.includes(".conflict-"));
 
-function sync(m: Mac, store: Store, opts: { dryRun?: boolean } = {}): Promise<Action[]> {
+function sync(m: Mac, store: Store, opts: { dryRun?: boolean; only?: (rel: string) => boolean } = {}): Promise<Action[]> {
   return syncRoots({
     roots: [{ profile: ".claude", dir: m.dir }],
     store,
@@ -53,6 +53,7 @@ function sync(m: Mac, store: Store, opts: { dryRun?: boolean } = {}): Promise<Ac
     stateFile: m.state,
     dryRun: opts.dryRun ?? false,
     nowIso: "2026-11-23T15:41:56.123Z",
+    ...(opts.only ? { only: opts.only } : {}),
   });
 }
 const kinds = (a: Action[]) => a.map((x) => `${x.kind}:${x.rel}`);
@@ -644,6 +645,130 @@ describe("syncRoots", () => {
         symlinkSync(path.join(tmp, "t"), memory(A, "x.md"));
         expect(throughSymlink(A.dir, `${PROJ}/memory/x.md`)).toBeUndefined();
       });
+    });
+  });
+
+  describe("only filter", () => {
+    const SID2 = "22222222-bbbb";
+    const SID3 = "33333333-cccc";
+    const rel = (id: string) => `.claude/${PROJ}/${id}.jsonl`;
+    const only = (id: string) => (r: string) => r === rel(id);
+    const readMan = async (store: Store) =>
+      JSON.parse(new TextDecoder().decode(await decrypt(key, (await store.get(mname()))!.data))) as Record<string, unknown>;
+    const readState = (m: Mac) => JSON.parse(rd(m.state)) as Record<string, unknown>;
+
+    /** A and B share two synced sessions. */
+    async function twoSessions() {
+      const inner = memoryStore();
+      const A = mac("A");
+      const B = mac("B");
+      put(jsonl(A, SID), "a1\n");
+      put(jsonl(A, SID2), "b1\n");
+      await sync(A, inner);
+      await sync(B, inner);
+      return { inner, A, B };
+    }
+
+    it("uploads only the chosen session; manifest and state keep the other entry as it was", async () => {
+      const { inner, A } = await twoSessions();
+      const manBefore = await readMan(inner);
+      const stateBefore = readState(A);
+      put(jsonl(A, SID), "a1\na2\n");
+      put(jsonl(A, SID2), "b1\nb2\n");
+      const { store, puts } = spy(inner);
+      const res = await sync(A, store, { only: only(SID) });
+      expect(kinds(res)).toEqual([`upload:${rel(SID)}`]);
+      expect(puts.filter((n) => n !== mname())).toEqual([objectName(key, rel(SID))]);
+      const man = await readMan(inner);
+      expect(man[rel(SID2)]).toEqual(manBefore[rel(SID2)]);
+      expect(man[rel(SID)]).not.toEqual(manBefore[rel(SID)]);
+      const state = readState(A);
+      expect(state[rel(SID2)]).toEqual(stateBefore[rel(SID2)]);
+      expect(state[rel(SID)]).not.toEqual(stateBefore[rel(SID)]);
+      // the left-out change goes up on the next unfiltered sync
+      expect(kinds(await sync(A, inner))).toContain(`upload:${rel(SID2)}`);
+    });
+
+    it("downloads only the chosen session and leaves the other local file and state alone", async () => {
+      const { inner, A, B } = await twoSessions();
+      put(jsonl(A, SID), "a1\na2\n");
+      put(jsonl(A, SID2), "b1\nb2\n");
+      await sync(A, inner);
+      const stateBefore = readState(B);
+      const res = await sync(B, inner, { only: only(SID2) });
+      expect(kinds(res)).toEqual([`download:${rel(SID2)}`]);
+      expect(rd(jsonl(B, SID2))).toBe("b1\nb2\n");
+      expect(rd(jsonl(B, SID))).toBe("a1\n");
+      expect(readState(B)[rel(SID)]).toEqual(stateBefore[rel(SID)]);
+    });
+
+    it("merges only the chosen session; the diverged one outside the filter is untouched", async () => {
+      const { inner, A, B } = await twoSessions();
+      put(jsonl(A, SID), "a1\nfrom-A\n");
+      put(jsonl(A, SID2), "b1\nfrom-A\n");
+      await sync(A, inner);
+      put(jsonl(B, SID), "a1\nfrom-B\n");
+      put(jsonl(B, SID2), "b1\nfrom-B\n");
+      const manBefore = await readMan(inner);
+      const stateBefore = readState(B);
+      const res = await sync(B, inner, { only: only(SID) });
+      expect(kinds(res)).toEqual([`merged:${rel(SID)}`]);
+      expect(rd(jsonl(B, SID2))).toBe("b1\nfrom-B\n");
+      expect((await readMan(inner))[rel(SID2)]).toEqual(manBefore[rel(SID2)]);
+      expect(readState(B)[rel(SID2)]).toEqual(stateBefore[rel(SID2)]);
+    });
+
+    it("a filter on the session id covers its subagent files and nothing else", async () => {
+      const inner = memoryStore();
+      const A = mac("A");
+      const subRel = `.claude/${PROJ}/${SID}/subagents/agent-1.jsonl`;
+      put(jsonl(A, SID), "a1\n");
+      put(path.join(A.dir, PROJ, SID, "subagents", "agent-1.jsonl"), "s1\n");
+      put(jsonl(A, SID2), "b1\n");
+      const res = await sync(A, inner, { only: (r) => r === rel(SID) || r === subRel });
+      expect(kinds(res).sort()).toEqual([`upload:${rel(SID)}`, `upload:${subRel}`].sort());
+      expect(Object.keys(await readMan(inner)).sort()).toEqual([subRel, rel(SID)].sort());
+      expect(Object.keys(readState(A))).not.toContain(rel(SID2));
+    });
+
+    it("keeps unfiltered entries when the manifest write loses a race (412) and retries", async () => {
+      const { inner, A, B } = await twoSessions();
+      put(jsonl(A, SID), "a1\na2\n");
+      put(jsonl(A, SID2), "b1\nb2\n");
+      // B adds a third session between A's manifest read and A's manifest write.
+      let raced = false;
+      const racing: Store = {
+        get: (n) => inner.get(n),
+        list: (p) => inner.list(p),
+        async put(name, data, cond) {
+          if (name === mname() && !raced) {
+            raced = true;
+            put(jsonl(B, SID3), "c1\n");
+            await sync(B, inner, { only: only(SID3) });
+          }
+          return inner.put(name, data, cond);
+        },
+      };
+      const manBefore = await readMan(inner);
+      const stateBefore = readState(A);
+      const res = await sync(A, racing, { only: only(SID) });
+      expect(raced).toBe(true);
+      expect(kinds(res)).toEqual([`upload:${rel(SID)}`]);
+      const man = await readMan(inner);
+      expect(man[rel(SID2)]).toEqual(manBefore[rel(SID2)]);
+      expect(man[rel(SID3)]).toBeDefined();
+      expect(man[rel(SID)]).not.toEqual(manBefore[rel(SID)]);
+      expect(readState(A)[rel(SID2)]).toEqual(stateBefore[rel(SID2)]);
+      expect(Object.keys(readState(A))).not.toContain(rel(SID3));
+      await consistent(inner);
+    });
+
+    it("writes nothing when no file passes the filter", async () => {
+      const { inner, A } = await twoSessions();
+      put(jsonl(A, SID), "a1\na2\n");
+      const { store, puts } = spy(inner);
+      expect(await sync(A, store, { only: only("99999999-zzzz") })).toEqual([]);
+      expect(puts).toEqual([]);
     });
   });
 });

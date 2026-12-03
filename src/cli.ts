@@ -271,7 +271,8 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
       cmd.option("--dry-run", "show what would change, without writing").option("--quiet", "print only conflicts and errors")
         .option("--timestamp", "start every output line with the time (for log files)");
     }
-    cmd.action(async (opts: { config?: string; dryRun?: boolean; quiet?: boolean; timestamp?: boolean }) => {
+    if (name === "sync") cmd.option("--session <id>", "sync only this session (its transcript and subagent files)");
+    cmd.action(async (opts: { config?: string; dryRun?: boolean; quiet?: boolean; timestamp?: boolean; session?: string }) => {
       const out = await runSessions({
         sub: name as "init" | "sync" | "status",
         home: deps.home,
@@ -280,6 +281,7 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
         dryRun: opts.dryRun,
         quiet: opts.quiet,
         timestamp: opts.timestamp,
+        sessionId: opts.session,
         makeStore: deps.makeStore,
         now: deps.now,
       });
@@ -461,8 +463,9 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
     .option("--account <name>", "agent-shim identity to continue with (default: ask)")
     .option("--days <n>", "only sessions touched in the last n days", parseDays, 14)
     .option("--yes", "do not ask when the session is open in another window")
+    .option("--no-sync", "do not sync the chosen session with the bucket first")
     .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
-    .action(async (text: string | undefined, opts: { account?: string; days: number; yes?: boolean; config?: string }) => {
+    .action(async (text: string | undefined, opts: { account?: string; days: number; yes?: boolean; sync: boolean; config?: string }) => {
       process.exitCode = await resume({
         cwd: deps.cwd,
         home: deps.home,
@@ -472,6 +475,8 @@ function addResumeCommand(program: Command, deps: CliDeps): void {
         account: opts.account,
         days: opts.days,
         yes: opts.yes,
+        noSync: !opts.sync,
+        makeStore: deps.makeStore,
         makeRunner: deps.makeRunner,
         spawn: deps.spawn,
         now: deps.now,

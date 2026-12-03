@@ -9,7 +9,8 @@ import { realIsTTY } from "../terminal.js";
 import { deviceName } from "../device.js";
 import { loadLanes } from "./lanes.js";
 import { type LaunchRequest, run, type SpawnFn } from "./run.js";
-import { collectListed, sessionLines, tilde } from "./sessions.js";
+import type { Store } from "../sessions/store.js";
+import { collectListed, runSessions, type SessionsResult, sessionLines, type StoreOptions, tilde } from "./sessions.js";
 import { resolveConfigPath } from "./sync.js";
 
 export type Prompts = {
@@ -29,6 +30,10 @@ export type ResumeRequest = {
   account?: string;
   days?: number;
   yes?: boolean;
+  noSync?: boolean;
+  makeStore?: (o: StoreOptions) => Store;
+  // Injected in tests; the default is `laneswap sessions sync --session <id>`.
+  syncSession?: (id: string) => Promise<SessionsResult>;
   isAlive?: (pid: number) => boolean;
   makeRunner: (bin: string) => Runner;
   spawn: SpawnFn;
@@ -103,6 +108,23 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     const ordered = [...all.filter((l) => inFolder(l, here)), ...all.filter((l) => !inFolder(l, here))];
     const labels = sessionLines(ordered, req.home, deviceName(req.env));
     const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l })));
+
+    // Bucket mode only: bring this one session up to date. A failed sync never blocks the resume.
+    const sessions = loaded.config.sessions;
+    if (!req.noSync && sessions?.bucket && (sessions.mode ?? "bucket") === "bucket") {
+      const sync =
+        req.syncSession ??
+        ((id: string) =>
+          runSessions({ sub: "sync", sessionId: id, home: req.home, env: req.env, configPath: req.configPath, makeRunner: req.makeRunner, makeStore: req.makeStore, isAlive: req.isAlive, now: req.now }));
+      let failure: string | undefined;
+      try {
+        const out = await sync(chosen.sessionId);
+        if (out.exitCode !== 0) failure = out.lines.join("; ");
+      } catch (e) {
+        failure = msg(e);
+      }
+      if (failure !== undefined) stderr.write(`warning: could not sync session ${chosen.sessionId.slice(0, 8)}: ${failure}; continuing with the local copy\n`);
+    }
 
     // Claude refuses to resume a background session, so it has to be stopped first, or opened as it is.
     if (chosen.openJob !== undefined) {

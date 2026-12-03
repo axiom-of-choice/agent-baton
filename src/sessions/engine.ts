@@ -216,8 +216,10 @@ export async function syncRoots(o: {
   stateFile: string;
   dryRun: boolean;
   nowIso: string;
+  /** Only rels (profile-prefixed) that pass are synced; every other manifest and state entry is left as it was. */
+  only?: (rel: string) => boolean;
 }): Promise<Action[]> {
-  const { roots, store, key, dryRun } = o;
+  const { roots, store, key, dryRun, only } = o;
   const seenProfiles = new Set<string>();
   for (const r of roots) {
     if (seenProfiles.has(r.profile)) throw new Error(`duplicate profile name: ${r.profile}`);
@@ -290,6 +292,7 @@ export async function syncRoots(o: {
 
     const rels = [...new Set([...local.keys(), ...Object.keys(manifest)])].sort();
     for (const rel of rels) {
+      if (only && !only(rel)) continue;
       // A symlinked folder (e.g. memory -> shared dir) would make writes land outside the profile.
       const slash = rel.indexOf("/");
       const rootDir = slash > 0 ? rootOf.get(rel.slice(0, slash)) : undefined;
@@ -563,7 +566,7 @@ export async function syncRoots(o: {
 }
 
 /** Local `.jsonl` plus everything under `<slug>/<id>/`, as profile-prefixed rels. */
-const belongsTo = (rel: string, id: string): boolean => {
+export const belongsTo = (rel: string, id: string): boolean => {
   const parts = rel.split("/").slice(1); // drop the profile
   return (parts.length === 2 && parts[1] === `${id}.jsonl`) || (parts.length > 2 && parts[1] === id);
 };
