@@ -43,6 +43,7 @@ export function groupByFolder(list: Listed[], here: string | undefined): FolderG
 
 export function groupHeader(g: FolderGroup, home: string): string {
   const name = g.folder === undefined ? "?" : tilde(g.folder, home);
+  const worktree = g.folder?.split(path.sep).join("/").includes("/.claude/worktrees/") ? " (worktree)" : "";
   const moved = g.sessions[0]?.cwdExists === false ? " (moved)" : "";
-  return `── ${name}${moved}${g.current ? " (current)" : ""} ──`;
+  return `── ${name}${worktree}${moved}${g.current ? " (current)" : ""} ──`;
 }

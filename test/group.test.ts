@@ -82,6 +82,17 @@ describe("groupHeader", () => {
     expect(groupHeader(group("/h/gone", true, false), "/h")).toBe("── ~/gone (moved) (current) ──");
   });
 
+  it("tags a worktree folder, before (moved) and (current)", () => {
+    const wt = "/h/proj/.claude/worktrees/agent-1";
+    expect(groupHeader(group(wt, true), "/h")).toBe("── ~/proj/.claude/worktrees/agent-1 (worktree) (current) ──");
+    expect(groupHeader(group(wt, true, false), "/h")).toBe("── ~/proj/.claude/worktrees/agent-1 (worktree) (moved) (current) ──");
+    expect(groupHeader(group(wt, false), "/h")).toBe("── ~/proj/.claude/worktrees/agent-1 (worktree) ──");
+  });
+
+  it("does not tag a plain folder", () => {
+    expect(groupHeader(group("/h/proj/worktrees/x", false), "/h")).toBe("── ~/proj/worktrees/x ──");
+  });
+
   it("shows ? when there is no folder", () => {
     expect(groupHeader(group(undefined, false), "/h")).toBe("── ? ──");
   });
