@@ -151,7 +151,7 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
       account = await prompts.pickAccount(accountOptions(names, chosen));
     }
 
-    let folder = chosen.lastCwd;
+    let folder = chosen.folder;
     if (folder === undefined || !chosen.cwdExists) {
       const answer = await prompts.askFolder(here);
       folder = path.resolve(req.cwd, answer);

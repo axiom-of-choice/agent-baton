@@ -50,6 +50,8 @@ export function recordLaunch(file: string, l: { sessionId: string; account: stri
 
 // device: Mac that first uploaded the session; lastDevice: Mac that last wrote it; null when unknown.
 export type Listed = SessionSummary & {
+  // The cwd whose projects slug holds the transcript: where Claude finds the session. lastCwd only says where the last cd left it.
+  folder: string | undefined;
   account: string;
   cwdExists: boolean;
   openPid?: number;
@@ -78,8 +80,8 @@ const isDir = (p: string): boolean => {
 
 // Subagent worktrees live under <repo>/.claude/worktrees/agent-<hex> and would flood the list.
 // Worktrees the user named sit in the same folder and stay listed.
-export const inWorktree = (l: Pick<SessionSummary, "lastCwd">): boolean =>
-  l.lastCwd !== undefined && l.lastCwd.split(path.sep).join("/").includes("/.claude/worktrees/agent-");
+export const inWorktree = (l: Pick<Listed, "folder">): boolean =>
+  l.folder !== undefined && l.folder.split(path.sep).join("/").includes("/.claude/worktrees/agent-");
 
 export function listSessions(o: {
   roots: string[];
@@ -170,16 +172,21 @@ export function listSessions(o: {
     // Nothing to resume from: no timestamp and no folder.
     if (s.lastTimestamp === undefined && s.lastCwd === undefined) continue;
     if (o.sinceMs !== undefined && !((Date.parse(s.lastTimestamp ?? "") || 0) >= o.sinceMs)) continue;
-    if (s.lastCwd !== undefined) {
-      const slug = projectDirName(s.lastCwd);
+    let folder = s.lastCwd;
+    for (const c of [...s.cwds].reverse()) {
+      const slug = projectDirName(c);
       const home = group.find((g) => path.basename(path.dirname(g.file)) === slug);
-      if (home) s.file = home.file;
+      if (home) {
+        s.file = home.file;
+        folder = c;
+        break;
+      }
     }
     const launched = o.launches?.get(s.sessionId)?.account;
     const account =
       launched ??
       (s.owner !== undefined ? (o.names.get(s.owner) ?? s.owner.slice(0, 8)) : (o.profileOf(c.root) ?? "?"));
-    out.push({ ...s, account, cwdExists: s.lastCwd !== undefined && isDir(s.lastCwd) });
+    out.push({ ...s, folder, account, cwdExists: folder !== undefined && isDir(folder) });
   }
   o.onProgress?.(groups.size, groups.size);
   if (o.cache) {
