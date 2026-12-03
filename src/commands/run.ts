@@ -37,7 +37,7 @@ export type LaunchRequest = {
 };
 
 export type Prepared =
-  | { ok: true; lane: ResolvedLane; account: ResolvedAccount; launch: Launch; stateDir: string; note?: string }
+  | { ok: true; lane: ResolvedLane | undefined; account: ResolvedAccount; launch: Launch; stateDir: string; note?: string }
   | Failed;
 
 type Failed = { ok: false; lines: string[]; exitCode: number };
@@ -81,7 +81,8 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
 
   const cwd = fs.realpathSync(req.cwd);
   const lane = resolveLane(cwd, lanes.map((c) => ({ ...c, dirs: c.dirs.map(canonicalPath) })));
-  if (!lane) return fail([`no lane for ${cwd}`], 1);
+  // A named account launches its own identity, so only that case may run without a lane.
+  if (!lane && !(req.accountName !== undefined && req.agent === "claude")) return fail([`no lane for ${cwd}`], 1);
 
   try {
     let account: ResolvedAccount;
@@ -93,6 +94,8 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
         throw new Error(`unknown account ${req.accountName}; known: ${known.join(", ")}`);
       }
       account = { kind: "subscription", identity: req.accountName };
+    } else if (!lane) {
+      return fail([`no lane for ${cwd}`], 1);
     } else if (req.agent === "opencode" || req.agent === "codex") {
       // opencode and codex ignore the agent-shim account, so they never probe the pool.
       ({ account, note } = pickWithoutProbe(lane, req.accountIndex));
@@ -162,7 +165,7 @@ export async function which(req: LaunchRequest): Promise<{ lines: string[]; exit
   }));
   if (!p.ok) return { lines: p.lines, exitCode: p.exitCode };
   const lines = [
-    `lane: ${p.lane.lane}`,
+    `lane: ${p.lane?.lane ?? "none"}`,
     `account: ${describeAccount(p.account)}`,
     `command: ${describeCommand(p.launch)}`,
   ];

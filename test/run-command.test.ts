@@ -141,6 +141,16 @@ describe("which", () => {
     expect(c.exitCode).toBe(1);
   });
 
+  it("--account name launches without a lane and reports lane: none", async () => {
+    writeLanes([{ ...alpha(), dirs: [path.join(home, "other")] }]);
+    const list = ok(JSON.stringify([{ name: "alpha", directory: "/d/v" }, { name: "bravo", directory: "/d/b" }]));
+    const out = await which(req({ accountName: "bravo", makeRunner: () => fakeRunner({ "identity list --json": list }) }));
+    expect(out).toEqual({
+      exitCode: 0,
+      lines: ["lane: none", "account: subscription bravo", `command: agent-shim '["run","@bravo","--no-pause"]'`],
+    });
+  });
+
   it("exits 1 when no lane owns the directory", async () => {
     writeLanes([{ ...alpha(), dirs: [path.join(home, "other")] }]);
     const out = await which(req());
