@@ -17,6 +17,7 @@ import { lanesList } from "./commands/lanes-list.js";
 import { laneAdd } from "./commands/lane-add.js";
 import { runConfig } from "./commands/config.js";
 import { sessionsLog, status } from "./commands/status.js";
+import { doctor } from "./commands/doctor.js";
 import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { handoffNote } from "./commands/handoff-note.js";
@@ -637,6 +638,25 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
         makeRunner: deps.makeRunner,
         platform: deps.platform ?? process.platform,
         uid: deps.uid ?? process.getuid?.() ?? 0,
+      });
+      for (const line of out.lines) console.log(line);
+      process.exitCode = out.exitCode;
+    });
+  program
+    .command("doctor")
+    .description("check the setup: config, agent-shim, identities, secrets, bucket, auto-sync and plugin")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .option("--offline", "skip the bucket check, the only one that uses the network")
+    .action(async (opts: { config?: string; offline?: boolean }) => {
+      const out = await doctor({
+        configPath: resolveConfigPath(opts.config, deps.env, deps.home),
+        home: deps.home,
+        env: deps.env,
+        makeRunner: deps.makeRunner,
+        platform: deps.platform ?? process.platform,
+        uid: deps.uid ?? process.getuid?.() ?? 0,
+        offline: opts.offline,
+        makeStore: deps.makeStore,
       });
       for (const line of out.lines) console.log(line);
       process.exitCode = out.exitCode;

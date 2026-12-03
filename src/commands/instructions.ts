@@ -69,6 +69,8 @@ export const TOPICS: Topic[] = [
       "   bucket mode:     laneswap sessions sync",
       "   syncthing mode:  share the Syncthing folder, then laneswap sessions syncthing-setup",
       "8. laneswap sessions list, then laneswap resume, to confirm a session from the old Mac opens.",
+      "9. laneswap doctor                       checks config, agent-shim, accounts, secrets, bucket, auto-sync and plugin;",
+      "                                      fix every `fail` line (--offline skips the bucket)",
     ],
   },
 ];
