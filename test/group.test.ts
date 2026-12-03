@@ -8,6 +8,7 @@ function s(id: string, lastCwd: string | undefined, lastTimestamp: string, cwdEx
     file: `/t/${id}.jsonl`,
     cwds: lastCwd === undefined ? [] : [lastCwd],
     lastCwd,
+    folder: lastCwd,
     title: undefined,
     firstUserText: undefined,
     lastTimestamp,

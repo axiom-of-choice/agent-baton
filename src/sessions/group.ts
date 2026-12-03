@@ -25,9 +25,9 @@ const time = (l: Listed): number => {
 export function groupByFolder(list: Listed[], here: string | undefined): FolderGroup[] {
   const byFolder = new Map<string | undefined, Listed[]>();
   for (const l of list) {
-    const group = byFolder.get(l.lastCwd);
+    const group = byFolder.get(l.folder);
     if (group) group.push(l);
-    else byFolder.set(l.lastCwd, [l]);
+    else byFolder.set(l.folder, [l]);
   }
   const groups = [...byFolder].map(([folder, sessions]) => ({
     folder,

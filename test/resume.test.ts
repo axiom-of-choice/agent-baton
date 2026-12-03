@@ -181,6 +181,18 @@ describe("resume", () => {
     expect(p.pickSession.mock.calls[0]![0].map((i) => i.value.sessionId)).toEqual([ID]);
   });
 
+  it("offers and launches from the transcript's folder a session whose last cd went into a subagent worktree", async () => {
+    const wt = path.join(proj, ".claude", "worktrees", "agent-1");
+    fs.mkdirSync(wt, { recursive: true });
+    session(ID, proj, [{ type: "system", timestamp: new Date().toISOString(), cwd: wt }]);
+    const spawn = fakeSpawn();
+    const p = prompts({ pickAccount: vi.fn(async () => "alpha") });
+    expect(await resume(req({ spawn: spawn as never, prompts: p }), quiet)).toBe(0);
+    expect(p.pickSession.mock.calls[0]![0].map((i) => i.value.sessionId)).toEqual([ID]);
+    const [, , opts] = spawn.mock.calls[0] as unknown as [string, string[], { cwd: string }];
+    expect(opts.cwd).toBe(proj);
+  });
+
   it("puts sessions of the current folder first", async () => {
     const other = path.join(home, "alpha", "other");
     fs.mkdirSync(other);

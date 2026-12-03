@@ -224,7 +224,7 @@ export function sessionLines(list: Listed[], home: string, thisDevice: string, o
     const when = Number.isNaN(d.getTime())
       ? "--:--"
       : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-    let folder = l.lastCwd === undefined ? "?" : `${tilde(l.lastCwd, home)}${l.cwdExists ? "" : " (moved)"}`;
+    let folder = l.folder === undefined ? "?" : `${tilde(l.folder, home)}${l.cwdExists ? "" : " (moved)"}`;
     if (folder.length > FOLDER_MAX) folder = `…${folder.slice(-(FOLDER_MAX - 1))}`;
     const cols = [when, l.account, deviceLabel(l.device, l.lastDevice, thisDevice), l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : l.openJob === undefined ? "OPEN" : "BG", l.merged === undefined ? "" : "MERGED"];
     return { cols: withFolder ? [...cols, folder] : cols, tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };

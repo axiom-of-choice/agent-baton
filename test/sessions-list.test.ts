@@ -1,4 +1,4 @@
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -149,12 +149,29 @@ describe("listSessions", () => {
   });
 });
 
+describe("folder", () => {
+  it.each([
+    ["a subagent worktree", path.join("repo", ".claude", "worktrees", "agent-abc")],
+    ["a subfolder", path.join("repo", "sub")],
+  ])("is the transcript's folder when the last cd went into %s", (_name, rel) => {
+    const root = path.join(tmp, "projects");
+    const repo = path.join(tmp, "repo");
+    const moved = path.join(tmp, rel);
+    const file = session(root, projectDirName(repo), "s1", { ts: "2026-12-03T10:00:00Z", cwd: repo });
+    appendFileSync(file, `\n${line({ type: "system", timestamp: "2026-12-03T11:00:00Z", cwd: moved })}`);
+    const out = listSessions({ ...base, roots: [root] });
+    expect(out[0]?.folder).toBe(repo);
+    expect(out[0]?.lastCwd).toBe(moved);
+    expect(inWorktree(out[0]!)).toBe(false);
+  });
+});
+
 describe("inWorktree", () => {
   it("matches folders under .claude/worktrees only", () => {
-    expect(inWorktree({ lastCwd: "/r/app/.claude/worktrees/agent-1" })).toBe(true);
-    expect(inWorktree({ lastCwd: "/r/app/.claude/worktrees/feature-x" })).toBe(false);
-    expect(inWorktree({ lastCwd: "/r/app" })).toBe(false);
-    expect(inWorktree({ lastCwd: undefined })).toBe(false);
+    expect(inWorktree({ folder: "/r/app/.claude/worktrees/agent-1" })).toBe(true);
+    expect(inWorktree({ folder: "/r/app/.claude/worktrees/feature-x" })).toBe(false);
+    expect(inWorktree({ folder: "/r/app" })).toBe(false);
+    expect(inWorktree({ folder: undefined })).toBe(false);
   });
 });
 
