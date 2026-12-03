@@ -8,7 +8,7 @@ import type { Runner } from "../shim/runner.js";
 import { realIsTTY } from "../terminal.js";
 import { deviceName } from "../device.js";
 import { loadLanes } from "./lanes.js";
-import { type LaunchRequest, run, type SpawnFn } from "./run.js";
+import { type LaunchRequest, prepareLaunch, run, type SpawnFn } from "./run.js";
 import type { Store } from "../sessions/store.js";
 import { collectListed, runSessions, type SessionsResult, sessionLines, type StoreOptions, tilde } from "./sessions.js";
 import { resolveConfigPath } from "./sync.js";
@@ -127,13 +127,14 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     }
 
     // Claude refuses to resume a background session, so it has to be stopped first, or opened as it is.
+    // The stop waits until the launch is known to work, so a failed launch leaves the session running.
+    let jobToStop: string | undefined;
     if (chosen.openJob !== undefined) {
       const job = chosen.openJob;
       const action = await prompts.backgroundAction(job);
       if (action === "cancel") return 0;
-      const claude = (args: string[]) => exec(req.spawn, "claude", args, { cwd: req.cwd, env: req.env }, stderr);
-      if (action === "attach") return await claude(["attach", job]);
-      if ((await claude(["stop", job])) !== 0) return err(`claude stop ${job} failed; nothing resumed`);
+      if (action === "attach") return await exec(req.spawn, "claude", ["attach", job], { cwd: req.cwd, env: req.env }, stderr);
+      jobToStop = job;
     } else if (chosen.openPid !== undefined) {
       const where = chosen.openCwd === undefined ? "" : `, ${tilde(chosen.openCwd, req.home)}`;
       stderr.write(
@@ -168,6 +169,15 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
       passthrough: ["--resume", chosen.sessionId],
       makeRunner: req.makeRunner,
     };
+    const prepared = await prepareLaunch(launch, async (_lane, d) => ({ stop: { ok: false, lines: [d.reason], exitCode: 1 } }));
+    if (!prepared.ok) {
+      stderr.write(`${prepared.lines.join("\n")}\n`);
+      return prepared.exitCode;
+    }
+    if (jobToStop !== undefined) {
+      const stopped = await exec(req.spawn, "claude", ["stop", jobToStop], { cwd: req.cwd, env: req.env }, stderr);
+      if (stopped !== 0) return err(`claude stop ${jobToStop} failed; nothing resumed`);
+    }
     if (chosen.merged !== undefined) stderr.write(`${renderMerged(chosen.merged, chosen.sessionId)}\n`);
     stderr.write(`transcript: ${tilde(chosen.file, req.home)}\n`);
     return await run(launch, req.spawn, stderr);

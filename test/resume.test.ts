@@ -316,6 +316,16 @@ describe("resume", () => {
         expect(spawn).toHaveBeenCalledTimes(1);
       });
 
+      it("stop with an unknown account stops nothing and reports the launch error", async () => {
+        bg();
+        const spawn = fakeSpawn();
+        const e = errors();
+        const p = prompts({ backgroundAction: vi.fn(async () => "stop" as const) });
+        expect(await resume(req({ spawn: spawn as never, prompts: p, account: "nope", isAlive: () => true }), e.stream)).toBe(1);
+        expect(spawn).not.toHaveBeenCalled();
+        expect(e.lines.join("")).toContain("unknown account nope");
+      });
+
       it("attach: runs claude attach and nothing else", async () => {
         bg();
         const spawn = fakeSpawn();
