@@ -28,9 +28,11 @@ export type Action =
 
 // `device` is the Mac that first uploaded the file; `lastDevice` the one that last wrote its content.
 // Both are missing on entries made before they existed.
-type Entry = { name: string; sha256: string; size: number; forgotten?: string; device?: string; lastDevice?: string };
+// `merged` is the last time a sync merged diverged copies: when, into how many branches, and on which Mac.
+export type Merged = { at: string; branches: number; device: string };
+type Entry = { name: string; sha256: string; size: number; forgotten?: string; device?: string; lastDevice?: string; merged?: Merged };
 type Manifest = Record<string, Entry>;
-export type DeviceInfo = { device?: string; lastDevice?: string };
+export type DeviceInfo = { device?: string; lastDevice?: string; merged?: Merged };
 type State = Record<string, { etag: string; sha256: string; size: number }>;
 
 const MAX_ATTEMPTS = 3;
@@ -103,6 +105,7 @@ function writeDeviceCache(stateFile: string, m: Manifest): void {
     out[rel] = {
       ...(e.device === undefined ? {} : { device: e.device }),
       ...(e.lastDevice === undefined ? {} : { lastDevice: e.lastDevice }),
+      ...(e.merged === undefined ? {} : { merged: e.merged }),
     };
   }
   const file = path.join(path.dirname(stateFile), CACHE_NAME);
@@ -126,10 +129,11 @@ export function readDeviceCache(stateDir: string): Map<string, DeviceInfo> {
   return new Map();
 }
 
-/** The device fields of an entry that is rebuilt without new content from this Mac. */
+/** The device and merge fields of an entry that is rebuilt without new content from this Mac. */
 const carry = (old: Entry | undefined): DeviceInfo => ({
   ...(old?.device === undefined ? {} : { device: old.device }),
   ...(old?.lastDevice === undefined ? {} : { lastDevice: old.lastDevice }),
+  ...(old?.merged === undefined ? {} : { merged: old.merged }),
 });
 
 async function readManifest(store: Store, key: string): Promise<{ m: Manifest; etag: string | null }> {
@@ -322,7 +326,8 @@ export async function syncRoots(o: {
           inManifest.sha256 !== entry.sha256 ||
           inManifest.size !== entry.size ||
           inManifest.device !== entry.device ||
-          inManifest.lastDevice !== entry.lastDevice
+          inManifest.lastDevice !== entry.lastDevice ||
+          JSON.stringify(inManifest.merged) !== JSON.stringify(entry.merged)
         ) {
           next[rel] = entry;
           manifestChanged = true;
@@ -332,6 +337,7 @@ export async function syncRoots(o: {
       const putObject = async (
         data: Uint8Array,
         cond: { ifMatch?: string; ifNoneMatch?: "*" },
+        merged: Merged | undefined = inManifest?.merged,
       ): Promise<void> => {
         const h = sha(data);
         const etag = await store.put(name, await encrypt(key, data), cond);
@@ -339,7 +345,7 @@ export async function syncRoots(o: {
         // Origin is kept, or set on the first upload; a legacy entry with content stays without one.
         const device = inManifest?.device ?? (inManifest && hasRemote ? undefined : o.device);
         putSeen.set(rel, { sha: h, ...(device === undefined ? {} : { device }) });
-        next[rel] = { name, sha256: h, size: data.length, ...(device === undefined ? {} : { device }), lastDevice: o.device };
+        next[rel] = { name, sha256: h, size: data.length, ...(device === undefined ? {} : { device }), lastDevice: o.device, ...(merged === undefined ? {} : { merged }) };
         manifestChanged = true;
       };
 
@@ -369,7 +375,9 @@ export async function syncRoots(o: {
           if (!localUnchanged()) return;
           const mode = statSync(abs).mode & 0o777;
           writeAtomic(abs, merged, mode);
-          await putObject(merged, { ifMatch: rEtag });
+          // Merging again into what the bucket already holds adds nothing: the earlier record stays.
+          const record = bytesEqual(merged, rd) ? undefined : { at: o.nowIso, branches: branches.length, device: o.device };
+          await putObject(merged, { ifMatch: rEtag }, record);
         }
         record({ kind: "merged", rel, branches: branches.length, continuing });
       };

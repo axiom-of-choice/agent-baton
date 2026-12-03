@@ -323,6 +323,7 @@ Usage
 - Every Mac must run a laneswap version with device tracking: older versions rebuild manifest entries and drop `device` and `lastDevice`.
 - Do not continue the same session on two Macs at the same time: it makes two branches of one transcript. Sync keeps both and never overwrites; `laneswap sessions switch <session-id>` shows them and picks the one Claude continues. Keep one session open on one Mac at a time.
 - If two Macs extend the same transcript, the branches are merged. `sessions switch` shows them and picks the one Claude continues.
+- A merge is recorded in the bucket manifest. The first time you resume a merged session, Claude Code prints a line saying when it was merged, on which Mac and how many branches it has; `laneswap resume` prints it every time, and `laneswap sessions list` marks the row `MERGED`.
 - Memory notes (`.md`) are not merged. If a note changed on both Macs since the last sync, the local file stays and the other Mac's version is saved next to it as `<name>.conflict-<device>-<time>.md`, for example `MEMORY.conflict-macbook-air-2026-12-02T18-00-32-123Z.md` (`<time>` is the UTC time of the sync with `:` and `.` turned into `-`; a `-2`, `-3` follows if the name exists). Conflict copies are never synced. Merge them by hand and delete the copy.
 
 ## Secrets

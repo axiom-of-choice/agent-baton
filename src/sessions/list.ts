@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { projectDirName } from "../handoff/transcripts.js";
+import type { Merged } from "./engine.js";
 import { type SessionSummary, summarize } from "./summary.js";
 
 export type AccountNames = Map<string, string>; // accountUuid -> agent-shim identity name
@@ -55,6 +56,7 @@ export type Listed = SessionSummary & {
   openJob?: string;
   device?: string | null;
   lastDevice?: string | null;
+  merged?: Merged;
   local?: boolean;
 };
 
