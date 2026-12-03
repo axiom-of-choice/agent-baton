@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decrypt, encrypt, generateKey, objectName } from "../src/sessions/crypto.js";
-import { backfillDevices, forgetSession, syncRoots, throughSymlink, type Action, type SyncProgress } from "../src/sessions/engine.js";
+import { backfillDevices, belongsTo, forgetSession, syncRoots, throughSymlink, type Action, type SyncProgress } from "../src/sessions/engine.js";
 import { switchBranch } from "../src/sessions/merge.js";
 import { memoryStore, type Store } from "../src/sessions/store.js";
 
@@ -819,6 +819,36 @@ describe("syncRoots", () => {
         expect(ps.at(-1)).toEqual({ phase, done: 2, total: 2 });
         expect(ps.map((p) => p.done)).toEqual([...ps.map((p) => p.done)].sort((x, y) => x - y));
       }
+    });
+
+    it("reads only the files that pass the filter", async () => {
+      const store = memoryStore();
+      const A = mac("A");
+      put(jsonl(A, SID), "a1\n");
+      put(path.join(A.dir, PROJ, SID, "subagents", "agent-1.jsonl"), "s1\n");
+      put(jsonl(A, SID2), "b1\n");
+      const run = async (only?: (rel: string) => boolean) => {
+        const progress: SyncProgress[] = [];
+        const actions = await syncRoots({
+          roots: [{ profile: ".claude", dir: A.dir }],
+          store,
+          key,
+          device: A.name,
+          stateFile: A.state,
+          dryRun: true,
+          nowIso: "2026-11-23T15:41:56.123Z",
+          onProgress: (p) => progress.push(p),
+          ...(only ? { only } : {}),
+        });
+        return { actions, lastRead: progress.filter((p) => p.phase === "read").at(-1) };
+      };
+      const filtered = await run((rel) => belongsTo(rel, SID));
+      expect(filtered.lastRead).toEqual({ phase: "read", done: 2, total: 2 });
+      expect(kinds(filtered.actions).sort()).toEqual([
+        `upload:.claude/${PROJ}/${SID}.jsonl`,
+        `upload:.claude/${PROJ}/${SID}/subagents/agent-1.jsonl`,
+      ]);
+      expect((await run()).lastRead).toEqual({ phase: "read", done: 3, total: 3 });
     });
 
     it("writes nothing when no file passes the filter", async () => {
