@@ -51,6 +51,14 @@ const hasFiles = (dir: string): boolean => {
   }
 };
 
+// A session's `<id>/` folder (subagents, tool results) sits next to `<id>.jsonl`. Existing files stay.
+function copySessionFolder(srcDir: string, destDir: string, jsonlName: string): void {
+  const id = jsonlName.slice(0, -".jsonl".length);
+  const from = path.join(srcDir, id);
+  if (!fs.existsSync(from) || !fs.statSync(from).isDirectory()) return;
+  fs.cpSync(from, path.join(destDir, id), { recursive: true, force: false, errorOnExist: false });
+}
+
 export async function importSessions(req: ImportRequest): Promise<ImportResult> {
   const loaded = loadLanes(req.configPath, req.home);
   if (!loaded.ok) return fail(`laneswap import-sessions: ${loaded.kind}: ${loaded.detail}`);
@@ -88,7 +96,7 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
 
   const dirs = [...new Set(lane.dirs.map(canonicalPath))];
   const slugs = [...new Set(lane.dirs.flatMap((d) => [d, canonicalPath(d)]).map(projectDirName))];
-  const counts = { copied: 0, same: 0, conflict: 0, skipped: 0 };
+  const counts = { copied: 0, updated: 0, same: 0, conflict: 0, skipped: 0 };
   const lines: string[] = [];
   const memory: string[] = [];
 
@@ -115,9 +123,26 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
       const target = path.join(dest, folder, name);
       const label = `${folder}/${name}`;
       if (fs.existsSync(target)) {
-        if (fs.readFileSync(src).equals(fs.readFileSync(target))) {
+        const srcBytes = fs.readFileSync(src);
+        const targetBytes = fs.readFileSync(target);
+        if (srcBytes.equals(targetBytes)) {
           counts.same++;
           lines.push(`[same] ${label}`);
+          continue;
+        }
+        // A legacy transcript that kept growing: one file is the other plus more lines.
+        if (srcBytes.subarray(0, targetBytes.length).equals(targetBytes)) {
+          counts.updated++;
+          if (req.dryRun) {
+            lines.push(`[would update] ${label}`);
+            continue;
+          }
+          fs.copyFileSync(src, target);
+          copySessionFolder(srcDir, path.join(dest, folder), name);
+          lines.push(`[updated] ${label}`);
+        } else if (targetBytes.subarray(0, srcBytes.length).equals(srcBytes)) {
+          counts.same++;
+          lines.push(`[newer here] ${label}`);
         } else {
           counts.conflict++;
           lines.push(`[conflict] ${label}`);
@@ -131,6 +156,7 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
       }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.copyFileSync(src, target, fs.constants.COPYFILE_EXCL);
+      copySessionFolder(srcDir, path.join(dest, folder), name);
       lines.push(`[copied] ${label}`);
     }
     const memoryPath = exactDir ?? projectCwd;
@@ -139,9 +165,9 @@ export async function importSessions(req: ImportRequest): Promise<ImportResult> 
     }
   }
 
-  const verb = req.dryRun ? "would copy" : "copied";
+  const [copyVerb, updateVerb] = req.dryRun ? ["would copy", "would update"] : ["copied", "updated"];
   lines.push(
-    `${verb} ${counts.copied}, same ${counts.same}, conflict ${counts.conflict}, skipped ${counts.skipped} (lane ${lane.lane}, to ${dest})`,
+    `${copyVerb} ${counts.copied}, ${updateVerb} ${counts.updated}, same ${counts.same}, conflict ${counts.conflict}, skipped ${counts.skipped} (lane ${lane.lane}, to ${dest})`,
   );
   lines.push(...memory);
   return { lines, exitCode: 0 };

@@ -78,7 +78,7 @@ describe("import-sessions", () => {
     const sibling = `${proj}2`;
     put(oldCfg, projectDirName(sibling), "a.jsonl", session(sibling));
     const out = await req();
-    expect(out.lines).toEqual(["copied 0, same 0, conflict 0, skipped 0 (lane alpha, to " + join(newCfg, "projects") + ")"]);
+    expect(out.lines).toEqual(["copied 0, updated 0, same 0, conflict 0, skipped 0 (lane alpha, to " + join(newCfg, "projects") + ")"]);
     expect(existsSync(newCfg)).toBe(false);
   });
 
@@ -128,5 +128,62 @@ describe("import-sessions", () => {
     writeFileSync(join(oldCfg, "projects", f, "memory", "x.md"), "x");
     const out = await req();
     expect(out.lines.at(-1)).toBe(`[memory] run: claude-share-memory ${proj}`);
+  });
+
+  it("updates a destination that is a byte prefix of the source", async () => {
+    const f = projectDirName(proj);
+    put(oldCfg, f, "a.jsonl", session(proj, "more\n"));
+    put(newCfg, f, "a.jsonl", session(proj));
+    const out = await req();
+    expect(out.lines[0]).toBe(`[updated] ${f}/a.jsonl`);
+    expect(out.lines.at(-1)).toMatch(/^copied 0, updated 1, same 0, conflict 0/);
+    expect(readFileSync(join(newCfg, "projects", f, "a.jsonl"), "utf8")).toBe(session(proj, "more\n"));
+  });
+
+  it("leaves a destination that is longer than the source and reports [newer here]", async () => {
+    const f = projectDirName(proj);
+    put(oldCfg, f, "a.jsonl", session(proj));
+    put(newCfg, f, "a.jsonl", session(proj, "more\n"));
+    const out = await req();
+    expect(out.lines[0]).toBe(`[newer here] ${f}/a.jsonl`);
+    expect(out.lines.at(-1)).toMatch(/^copied 0, updated 0, same 1, conflict 0/);
+    expect(readFileSync(join(newCfg, "projects", f, "a.jsonl"), "utf8")).toBe(session(proj, "more\n"));
+  });
+
+  it("reports [conflict] when neither file is a prefix of the other", async () => {
+    const f = projectDirName(proj);
+    put(oldCfg, f, "a.jsonl", session(proj, "old\n"));
+    put(newCfg, f, "a.jsonl", session(proj, "new\n"));
+    const out = await req();
+    expect(out.lines[0]).toBe(`[conflict] ${f}/a.jsonl`);
+    expect(readFileSync(join(newCfg, "projects", f, "a.jsonl"), "utf8")).toBe(session(proj, "new\n"));
+  });
+
+  it("copies the <id>/ folder of a copied and of an updated session without overwriting", async () => {
+    const f = projectDirName(proj);
+    put(oldCfg, f, "a.jsonl", session(proj));
+    put(oldCfg, f, "b.jsonl", session(proj, "more\n"));
+    put(newCfg, f, "b.jsonl", session(proj));
+    for (const id of ["a", "b"]) {
+      mkdirSync(join(oldCfg, "projects", f, id, "subagents"), { recursive: true });
+      writeFileSync(join(oldCfg, "projects", f, id, "subagents", "x.jsonl"), "old");
+    }
+    mkdirSync(join(newCfg, "projects", f, "b", "subagents"), { recursive: true });
+    writeFileSync(join(newCfg, "projects", f, "b", "subagents", "x.jsonl"), "kept");
+    await req();
+    expect(readFileSync(join(newCfg, "projects", f, "a", "subagents", "x.jsonl"), "utf8")).toBe("old");
+    expect(readFileSync(join(newCfg, "projects", f, "b", "subagents", "x.jsonl"), "utf8")).toBe("kept");
+  });
+
+  it("--dry-run reports [would update] and writes nothing", async () => {
+    const f = projectDirName(proj);
+    put(oldCfg, f, "a.jsonl", session(proj, "more\n"));
+    put(newCfg, f, "a.jsonl", session(proj));
+    mkdirSync(join(oldCfg, "projects", f, "a"));
+    writeFileSync(join(oldCfg, "projects", f, "a", "x.jsonl"), "x");
+    const out = await req({ dryRun: true });
+    expect(out.lines[0]).toBe(`[would update] ${f}/a.jsonl`);
+    expect(readFileSync(join(newCfg, "projects", f, "a.jsonl"), "utf8")).toBe(session(proj));
+    expect(existsSync(join(newCfg, "projects", f, "a"))).toBe(false);
   });
 });
