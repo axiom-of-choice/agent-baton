@@ -8,13 +8,14 @@ import { deviceName } from "../device.js";
 import { loadInput } from "../manifest/load.js";
 import { resolvePath } from "../paths.js";
 import { realRunner, type Runner } from "../shim/runner.js";
-import { syncShim } from "../shim/sync.js";
+import { pruneShimObjects, staleShimObjects, syncShim } from "../shim/sync.js";
 import { realAsk, realIsTTY } from "../terminal.js";
 
 export type Mode = "sync" | "check";
 
 export type RunOptions = {
   mode: Mode;
+  prune?: boolean; // sync only: remove stale laneswap-* pools, profiles and their rules
   configPath: string;
   home: string;
   makeRunner?: (bin: string) => Runner;
@@ -141,7 +142,8 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
   const drift: string[] = [];
   let missing: string[] = [];
   // No shim ops means no lane has a subscription account: agent-shim has nothing to do, so don't call it.
-  if (plan.shim.length > 0) {
+  const stale: string[] = [];
+  if (plan.shim.length > 0 || opts.prune) {
     const ids = await listIdentities(runner);
     if ("error" in ids) {
       errors.push(ids.error);
@@ -155,8 +157,23 @@ export async function runCommand(opts: RunOptions): Promise<RunOutcome> {
       for (const a of shim.applied) lines.push(`[shim] ${a}`);
       drift.push(...shim.drift);
       errors.push(...shim.errors);
+      // Pools dropped for a missing identity still count as wanted, so prune never removes them.
+      const found = await staleShimObjects(plan.shim, runner);
+      errors.push(...found.errors.filter((e) => !errors.includes(e)));
+      const hasStale = found.rules.length + found.pools.length + found.profiles.length > 0;
+      if (hasStale && opts.prune && !check) {
+        const pruned = await pruneShimObjects(found, runner);
+        for (const a of pruned.applied) lines.push(`[pruned] ${a}`);
+        errors.push(...pruned.errors);
+      } else {
+        const hint = check ? "" : " (run laneswap sync --prune to remove)";
+        for (const p of found.rules) stale.push(`[stale] rule ${p}${hint}`);
+        for (const n of found.pools) stale.push(`[stale] pool ${n}${hint}`);
+        for (const n of found.profiles) stale.push(`[stale] profile ${n}${hint}`);
+      }
     }
   }
+  lines.push(...stale);
   for (const d of drift) lines.push(`[drift] ${d}`);
   for (const e of errors) lines.push(`[error] ${e}`);
 

@@ -133,3 +133,40 @@ export async function syncShim(ops: ShimOp[], runner: Runner, opts: { check: boo
   }
   return report;
 }
+
+export type StaleShim = { rules: string[]; pools: string[]; profiles: string[]; errors: string[] };
+
+const OWNED_PREFIX = "laneswap-";
+
+// Pools and profiles named `laneswap-*` that `ops` do not produce, and the rules that point at them.
+// Names without the prefix are never returned.
+export async function staleShimObjects(ops: ShimOp[], runner: Runner): Promise<StaleShim> {
+  const errors: string[] = [];
+  const profiles = await readList(runner, "profile", errors);
+  const rules = await readList(runner, "rule", errors);
+  const pools = await readList(runner, "pool", errors);
+  const wanted = new Set(ops.flatMap((op) => (op.kind === "profile" || op.kind === "pool" ? [op.name] : [])));
+  const stale = (list: unknown[] | null): string[] =>
+    (list ?? []).map((x: any) => String(x.name)).filter((n) => n.startsWith(OWNED_PREFIX) && !wanted.has(n));
+  const stalePools = stale(pools);
+  const staleProfiles = stale(profiles);
+  const doomed = new Set([...stalePools, ...staleProfiles]);
+  const staleRules = (rules ?? []).map((r: any) => ({ path: String(r.path), to: String(r.configProfile) })).filter((r) => doomed.has(r.to)).map((r) => r.path);
+  return { rules: staleRules, pools: stalePools, profiles: staleProfiles, errors };
+}
+
+// Removes stale objects: rules first, then pools, then profiles. Stops at the first failure.
+export async function pruneShimObjects(stale: StaleShim, runner: Runner): Promise<{ applied: string[]; errors: string[] }> {
+  const cmds = [
+    ...stale.rules.map((p) => ["rule", "remove", p, "--yes"]),
+    ...stale.pools.map((n) => ["pool", "remove", n, "--yes"]),
+    ...stale.profiles.map((n) => ["profile", "remove", n, "--yes"]),
+  ];
+  const applied: string[] = [];
+  for (const args of cmds) {
+    const res = await runner.run(args);
+    if (res.code !== 0) return { applied, errors: [`${args.join(" ")}: ${res.stderr}`] };
+    applied.push(`agent-shim ${args.join(" ")}`);
+  }
+  return { applied, errors: [] };
+}

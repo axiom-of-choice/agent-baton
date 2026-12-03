@@ -276,6 +276,7 @@ Setup
 
 - `laneswap sync` writes the files and configures agent-shim.
 - `laneswap check` reports what `sync` would change, without changing anything.
+- Stale agent-shim objects: a pool or profile named `laneswap-*` that no lane produces any more (for example after you remove a lane), and the rules that point at it. `check` and `sync` list them as `[stale] pool laneswap-x`; this does not change the exit code. `laneswap sync --prune` removes them, rules first, then pools, then profiles (`[pruned] agent-shim ...`). Names without the `laneswap-` prefix are never touched, and a pool skipped because its identity is missing is not pruned.
 - `laneswap account add <name> [--lane <name>] [--dry-run]` adds a new subscription (agent-shim identity) to a lane's manifest, then signs in to it. With no `--lane` it uses the lane that owns the current directory. It refuses a name already used by another lane.
 - `laneswap account list [--lane <name>] [--json]` lists each lane's accounts with their type and the 5-hour and 7-day usage agent-shim has stored (no network; the usage columns are empty when agent-shim cannot be read).
 - `laneswap account remove <name> --lane <name>` removes a subscription (by name) or a profile (by path as written) from the lane's manifest. It refuses the last account of a lane. The agent-shim identity stays; run `laneswap sync` to apply.
