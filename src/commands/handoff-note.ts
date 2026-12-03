@@ -9,7 +9,7 @@ import { projectDirName } from "../handoff/transcripts.js";
 import { resolveLane } from "../launch/resolve.js";
 import { canonicalPath } from "../paths.js";
 import type { Runner } from "../shim/runner.js";
-import { loadLanes } from "./lanes.js";
+import { loadFailure, loadLanes } from "./lanes.js";
 import { resolveConfigPath } from "./sync.js";
 
 export type Out = { lines: string[]; exitCode: number };
@@ -19,11 +19,7 @@ export type FolderLane = { ok: true; cwd: string; config: Config; stateDir: stri
 // The lane that owns `cwdIn`, or the message and exit code to print when there is none.
 export function laneForFolder(o: { cwd: string; home: string; env: NodeJS.ProcessEnv; configPath?: string }): FolderLane {
   const loaded = loadLanes(resolveConfigPath(o.configPath, o.env, o.home), o.home);
-  if (!loaded.ok) {
-    if (loaded.kind === "config-invalid") return { ok: false, lines: [`[invalid] ${loaded.path}: ${loaded.detail}`], exitCode: 2 };
-    if (loaded.kind === "lanes-missing") return { ok: false, lines: ['run "laneswap sync" first'], exitCode: 1 };
-    return { ok: false, lines: [`cannot read ${loaded.path}: ${loaded.detail}`], exitCode: 1 };
-  }
+  if (!loaded.ok) return { ok: false, ...loadFailure(loaded) };
   const cwd = fs.realpathSync(o.cwd);
   const lane = resolveLane(cwd, loaded.lanes.map((l) => ({ ...l, dirs: l.dirs.map(canonicalPath) })));
   if (!lane) return { ok: false, lines: [`no lane for ${cwd}`], exitCode: 1 };

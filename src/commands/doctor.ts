@@ -9,7 +9,7 @@ import type { Config } from "../manifest/schema.js";
 import { resolvePath } from "../paths.js";
 import { runAutoSync } from "../sessions/autosync.js";
 import { checkFormat, SUPPORTED_FORMAT } from "../sessions/format.js";
-import { readCredentials, s3Store, type Store } from "../sessions/store.js";
+import { openBucketStore, type Store } from "../sessions/store.js";
 import type { Runner } from "../shim/runner.js";
 import { staleShimObjects } from "../shim/sync.js";
 import type { Out } from "./handoff-note.js";
@@ -175,14 +175,10 @@ export async function bucketCheck(req: DoctorRequest, config: Config, source: st
   if (!filesOk) return check("warn", "bucket", "skipped: fix the secret files first");
   let timer: NodeJS.Timeout | undefined;
   try {
-    // readCredentials is how the store signs requests; the values are never printed.
-    const creds = readCredentials(b.credentialsFile);
-    const store = (req.makeStore ?? ((o: StoreOptions) => s3Store(o)))({
-      endpoint: b.bucket.endpoint,
-      bucket: b.bucket.name,
-      region: b.bucket.region,
-      ...creds,
-    });
+    // The credentials are only used to sign requests; their values are never printed.
+    const opened = openBucketStore({ bucket: b.bucket, ctx: { home: req.home, source }, makeStore: req.makeStore });
+    if (!opened.ok) return check("fail", "bucket", `cannot reach ${b.bucket.name}: ${opened.error}`);
+    const store = opened.store;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`no answer in ${BUCKET_TIMEOUT_MS / 1000}s`)), BUCKET_TIMEOUT_MS);
     });

@@ -6,7 +6,7 @@ import { checkFormat, SUPPORTED_FORMAT } from "../sessions/format.js";
 import { deviceName } from "../device.js";
 import { backfillDevices, belongsTo, forgetSession, forgottenDir, readDeviceCache, type Root, scan, syncRoots } from "../sessions/engine.js";
 import { realRunner } from "../shim/runner.js";
-import { readCredentials, s3Store, type Store } from "../sessions/store.js";
+import { openBucketStore, type Store } from "../sessions/store.js";
 import { canonicalPath, resolvePath } from "../paths.js";
 import { identityDirectories } from "../handoff/hooks.js";
 import type { Runner } from "../shim/runner.js";
@@ -500,20 +500,9 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
     }
     return fail(`cannot read key file: ${msg(err)}`);
   }
-  const credentialsFile = resolvePath(bucket.credentialsFile, ctx);
-  let creds: { accessKeyId: string; secretAccessKey: string };
-  try {
-    creds = readCredentials(credentialsFile);
-  } catch (err) {
-    return fail(`cannot read credentials file: ${msg(err)}`);
-  }
-  const makeStore = req.makeStore ?? ((o: StoreOptions) => s3Store(o));
-  const store = makeStore({
-    endpoint: bucket.endpoint,
-    bucket: bucket.name,
-    region: bucket.region,
-    ...creds,
-  });
+  const opened = openBucketStore({ bucket, ctx, makeStore: req.makeStore });
+  if (!opened.ok) return fail(opened.error);
+  const store = opened.store;
 
   let format;
   try {

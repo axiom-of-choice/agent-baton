@@ -6,7 +6,7 @@ import { type AccountUsage, readUsage } from "../usage/shim.js";
 import { formatAge, formatReset, percent, USAGE_MAX_AGE_MS, warning } from "../usage/warn.js";
 import type { Runner } from "../shim/runner.js";
 import type { Out } from "./handoff-note.js";
-import { loadLanes } from "./lanes.js";
+import { loadFailure, loadLanes } from "./lanes.js";
 import { resolveConfigPath } from "./sync.js";
 
 export type UsageRow = {
@@ -60,11 +60,7 @@ function renderTable(rows: UsageRow[]): string[] {
 // `laneswap usage`: one row per lane and account, from a single agent-shim call.
 export async function usage(req: UsageRequest): Promise<Out> {
   const loaded = loadLanes(resolveConfigPath(req.configPath, req.env, req.home), req.home);
-  if (!loaded.ok) {
-    if (loaded.kind === "config-invalid") return { lines: [`[invalid] ${loaded.path}: ${loaded.detail}`], exitCode: 2 };
-    if (loaded.kind === "lanes-missing") return { lines: ['run "laneswap sync" first'], exitCode: 1 };
-    return { lines: [`cannot read ${loaded.path}: ${loaded.detail}`], exitCode: 1 };
-  }
+  if (!loaded.ok) return loadFailure(loaded);
 
   let byIdentity = new Map<string, AccountUsage>();
   if (loaded.lanes.some((l) => l.accounts.some((a) => a.kind === "subscription"))) {
