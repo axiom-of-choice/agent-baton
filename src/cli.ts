@@ -294,29 +294,33 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
     .description("run the session sync every sessions.autoSync minutes with a macOS LaunchAgent");
   for (const [action, description] of [
     ["install", "write and load the LaunchAgent"],
-    ["uninstall", "unload and delete the LaunchAgent"],
+    ["uninstall", "unload and delete the LaunchAgent, and remove sessions.autoSync from the config"],
     ["status", "show whether the LaunchAgent is installed and loaded"],
   ] as const) {
-    autoSync
+    const cmd = autoSync
       .command(action)
       .description(description)
-      .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
-      .action(async (opts: { config?: string }) => {
-        const script = deps.argv1 ?? process.argv[1];
-        const out = await runAutoSync({
-          action,
-          home: deps.home,
-          env: deps.env,
-          configPath: resolveConfigPath(opts.config, deps.env, deps.home),
-          platform: deps.platform ?? process.platform,
-          uid: deps.uid ?? process.getuid?.() ?? 0,
-          nodePath: deps.execPath ?? process.execPath,
-          cliPath: script ? realpathSync(script) : "",
-          launchctl: deps.makeRunner("launchctl"),
-        });
-        for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
-        process.exitCode = out.exitCode;
+      .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)");
+    if (action === "install") {
+      cmd.option("--every <minutes>m", "interval, for example 15m; saved as sessions.autoSync in the config");
+    }
+    cmd.action(async (opts: { config?: string; every?: string }) => {
+      const script = deps.argv1 ?? process.argv[1];
+      const out = await runAutoSync({
+        action,
+        home: deps.home,
+        env: deps.env,
+        configPath: resolveConfigPath(opts.config, deps.env, deps.home),
+        platform: deps.platform ?? process.platform,
+        uid: deps.uid ?? process.getuid?.() ?? 0,
+        nodePath: deps.execPath ?? process.execPath,
+        cliPath: script ? realpathSync(script) : "",
+        launchctl: deps.makeRunner("launchctl"),
+        every: opts.every,
       });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
   }
   sessions
     .command("switch")

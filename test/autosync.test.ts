@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import type { SpawnOptions } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -139,7 +139,7 @@ describe("auto-sync", () => {
   it("install fails without sessions.autoSync", async () => {
     writeConfig(bucket());
     const t = build("install");
-    expect(await t.run()).toEqual({ lines: ["set sessions.autoSync (for example 15m) first"], exitCode: 1 });
+    expect(await t.run()).toEqual({ lines: ["pass --every <minutes>m (for example --every 15m)"], exitCode: 1 });
     expect(existsSync(plist())).toBe(false);
     expect(t.launchctl.calls).toEqual([]);
   });
@@ -197,6 +197,99 @@ describe("auto-sync", () => {
     put(plist(), "old");
     await build("install").run();
     expect(plistMinutes(readFileSync(plist(), "utf8"))).toBe(30);
+  });
+
+  describe("--every", () => {
+    const commented = `# my config\nsource: ${"HOME"}\nlanesDir: lanes\nsessions:\n  # how it syncs\n  mode: bucket # keep\n  bucket:\n    endpoint: https://x.example.com\n    name: b\n`;
+    const writeCommented = (file: string) => {
+      put(file, commented.replace("HOME", home).replace("lanesDir: lanes\n", `lanesDir: lanes\nstateDir: ${state}\n`));
+      put(path.join(state, "lanes.json"), "[]");
+    };
+
+    it("writes sessions.autoSync, keeps comments, then installs", async () => {
+      writeCommented(cfg);
+      const t = build("install", { every: "20m" });
+      const res = await t.run();
+      expect(res.exitCode).toBe(0);
+      expect(res.lines[0]).toContain("every 20 minutes");
+      const text = readFileSync(cfg, "utf8");
+      expect(text).toContain("autoSync: 20m");
+      for (const c of ["# my config", "# how it syncs", "mode: bucket # keep"]) expect(text).toContain(c);
+      expect(plistMinutes(readFileSync(plist(), "utf8"))).toBe(20);
+    });
+
+    it("replaces an existing value", async () => {
+      writeConfig(bucket("  autoSync: 15m\n"));
+      await build("install", { every: "30m" }).run();
+      expect(readFileSync(cfg, "utf8")).toContain("autoSync: 30m");
+      expect(readFileSync(cfg, "utf8")).not.toContain("15m");
+    });
+
+    it("restores the file when the result is not a valid config", async () => {
+      put(cfg, `source: ${home}\nlanesDir: lanes\nstateDir: ${state}\n`);
+      put(path.join(state, "lanes.json"), "[]");
+      const before = readFileSync(cfg, "utf8");
+      const t = build("install", { every: "15m" });
+      const res = await t.run();
+      // No sessions.bucket, so the default bucket mode cannot load; nothing is left behind.
+      expect(res.exitCode).toBe(1);
+      expect(res.lines[0]).toMatch(/^config-invalid/);
+      expect(readFileSync(cfg, "utf8")).toBe(before);
+      expect(t.launchctl.calls).toEqual([]);
+    });
+
+    it("keeps a symlinked config a symlink and changes its target", async () => {
+      const target = path.join(home, "vault", "config.yaml");
+      writeCommented(target);
+      rmSync(cfg, { force: true });
+      mkdirSync(path.dirname(cfg), { recursive: true });
+      symlinkSync(target, cfg);
+      const res = await build("install", { every: "15m" }).run();
+      expect(res.exitCode).toBe(0);
+      expect(lstatSync(cfg).isSymbolicLink()).toBe(true);
+      expect(readFileSync(target, "utf8")).toContain("autoSync: 15m");
+    });
+
+    it.each(["0m", "15", "15s", "", "015m"])("rejects %j without writing or calling launchctl", async (every) => {
+      writeCommented(cfg);
+      const before = readFileSync(cfg, "utf8");
+      const t = build("install", { every });
+      const res = await t.run();
+      expect(res.exitCode).toBe(1);
+      expect(res.lines[0]).toContain("--every must be minutes like 15m");
+      expect(readFileSync(cfg, "utf8")).toBe(before);
+      expect(t.launchctl.calls).toEqual([]);
+      expect(existsSync(plist())).toBe(false);
+    });
+
+    it("does not write the config when the mode is not bucket", async () => {
+      writeConfig("sessions:\n  mode: syncthing\n");
+      const before = readFileSync(cfg, "utf8");
+      const res = await build("install", { every: "15m" }).run();
+      expect(res).toEqual({ lines: ["auto-sync needs sessions.mode bucket"], exitCode: 1 });
+      expect(readFileSync(cfg, "utf8")).toBe(before);
+    });
+
+    it("uninstall removes the key, keeps comments, and says the config is shared", async () => {
+      writeCommented(cfg);
+      await build("install", { every: "15m" }).run();
+      const res = await build("uninstall").run();
+      expect(res.lines).toEqual([
+        "[removed]",
+        `removed sessions.autoSync from ${cfg} (the config is shared by every Mac that uses it)`,
+      ]);
+      const text = readFileSync(cfg, "utf8");
+      expect(text).not.toContain("autoSync");
+      expect(text).toContain("# how it syncs");
+      expect(existsSync(plist())).toBe(false);
+    });
+
+    it("uninstall removes the key even when no LaunchAgent is installed, and stays quiet without a key", async () => {
+      writeConfig(bucket("  autoSync: 15m\n"));
+      expect((await build("uninstall").run()).lines[0]).toBe("not installed");
+      expect(readFileSync(cfg, "utf8")).not.toContain("autoSync");
+      expect(await build("uninstall").run()).toEqual({ lines: ["not installed"], exitCode: 0 });
+    });
   });
 
   it("uninstall without an install says so and exits 0", async () => {
