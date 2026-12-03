@@ -51,6 +51,19 @@ describe("groupByFolder", () => {
     expect(groups.map((g) => [g.folder, g.current])).toEqual([["/w/app/src", true], ["/w/app2", false]]);
   });
 
+  it("puts the exact here group before subfolder groups, even when a subfolder is newer", () => {
+    const groups = groupByFolder([s("1", "/w/app/src", "2026-01-09T00:00:00Z"), s("2", "/w/app", "2026-01-01T00:00:00Z"), s("3", "/w/other", "2026-01-10T00:00:00Z")], "/w/app");
+    expect(groups.map((g) => g.folder)).toEqual(["/w/app", "/w/app/src", "/w/other"]);
+  });
+
+  it("orders several subfolder groups by newest session", () => {
+    const groups = groupByFolder(
+      [s("1", "/w/app/a", "2026-01-01T00:00:00Z"), s("2", "/w/app/b", "2026-01-05T00:00:00Z"), s("3", "/w/app/c", "2026-01-03T00:00:00Z")],
+      "/w/app",
+    );
+    expect(groups.map((g) => g.folder)).toEqual(["/w/app/b", "/w/app/c", "/w/app/a"]);
+  });
+
   it("returns no groups for an empty list", () => {
     expect(groupByFolder([], "/w")).toEqual([]);
   });

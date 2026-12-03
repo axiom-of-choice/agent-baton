@@ -19,8 +19,8 @@ const time = (l: Listed): number => {
 };
 
 /**
- * One group per last folder. The current folder (and its subfolders) first, then the rest by their
- * newest session, then sessions with no folder. Each group keeps the order of `list`.
+ * One group per last folder. The folder `here` first, then its subfolders and then the rest, each
+ * of those two by newest session, then sessions with no folder. Each group keeps the order of `list`.
  */
 export function groupByFolder(list: Listed[], here: string | undefined): FolderGroup[] {
   const byFolder = new Map<string | undefined, Listed[]>();
@@ -35,8 +35,9 @@ export function groupByFolder(list: Listed[], here: string | undefined): FolderG
     sessions,
     newest: Math.max(...sessions.map(time)),
   }));
-  const rank = (g: { folder: string | undefined; current: boolean }): number => (g.current ? 0 : g.folder === undefined ? 2 : 1);
-  groups.sort((a, b) => rank(a) - rank(b) || (rank(a) === 1 ? b.newest - a.newest : 0));
+  const rank = (g: { folder: string | undefined; current: boolean }): number =>
+    g.folder === undefined ? 3 : g.folder === here ? 0 : g.current ? 1 : 2;
+  groups.sort((a, b) => rank(a) - rank(b) || (rank(a) === 3 ? 0 : b.newest - a.newest));
   return groups.map(({ folder, current, sessions }) => ({ folder, current, sessions }));
 }
 
