@@ -14,6 +14,7 @@ import { resume } from "./commands/resume.js";
 import { login, type Spawner } from "./commands/login.js";
 import { addAccount, listAccounts, removeAccount } from "./commands/account.js";
 import { lanesList } from "./commands/lanes-list.js";
+import { laneAdd } from "./commands/lane-add.js";
 import { runConfig } from "./commands/config.js";
 import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
@@ -569,6 +570,29 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
     .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action((name: string, opts: { lane: string; config?: string }) => {
       const out = removeAccount({ configPath: resolveConfigPath(opts.config, deps.env, deps.home), home: deps.home, name, lane: opts.lane });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  const lane = program.command("lane").description("create a lane");
+  lane
+    .command("add")
+    .description("write a new lane manifest in the lanes folder (never overwrites)")
+    .argument("<name>", "lane name (lowercase, digits, hyphen)")
+    .requiredOption("--dir <path...>", "folder the lane owns (repeatable)")
+    .option("--agent <agent...>", "claude, codex or opencode (repeatable; default: claude)")
+    .option("--account <subscription...>", "subscription (agent-shim identity) to use (repeatable)")
+    .option("--profile <configDir...>", "profile folder to use as an account (repeatable)")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .action((name: string, opts: { dir: string[]; agent?: string[]; account?: string[]; profile?: string[]; config?: string }) => {
+      const out = laneAdd({
+        configPath: resolveConfigPath(opts.config, deps.env, deps.home),
+        home: deps.home,
+        name,
+        dirs: opts.dir,
+        agents: opts.agent ?? [],
+        subscriptions: opts.account ?? [],
+        profiles: opts.profile ?? [],
+      });
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
       process.exitCode = out.exitCode;
     });
