@@ -3,6 +3,7 @@ import path from "node:path";
 import { identityDirectories } from "../handoff/hooks.js";
 import { renderMerged } from "../handoff/render.js";
 import { projectDirName } from "../handoff/transcripts.js";
+import { groupByFolder, groupHeader } from "../sessions/group.js";
 import { inWorktree, type Listed } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
 import { type Spinner, withSpinner } from "../spinner.js";
@@ -15,7 +16,7 @@ import { collectListed, runSessions, type SessionsResult, sessionLines, type Sto
 import { resolveConfigPath } from "./sync.js";
 
 export type Prompts = {
-  pickSession: (items: { label: string; value: Listed }[]) => Promise<Listed>;
+  pickSession: (items: { label: string; value: Listed; group: string }[]) => Promise<Listed>;
   pickAccount: (items: { label: string; value: string }[]) => Promise<string>;
   askFolder: (defaultDir: string) => Promise<string>;
   confirmResume: () => Promise<boolean>;
@@ -49,13 +50,6 @@ const msg = (err: unknown): string => (err instanceof Error ? err.message : Stri
 export function matches(l: Listed, text: string): boolean {
   const t = text.toLowerCase();
   return [l.title, l.firstUserText, ...l.cwds].some((f) => f?.toLowerCase().includes(t));
-}
-
-function inFolder(l: Listed, dir: string): boolean {
-  return l.cwds.some((c) => {
-    const rel = path.relative(dir, c);
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-  });
 }
 
 // Last-used account first, unless the session stopped on a limit: then another one goes first.
@@ -108,11 +102,13 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     ).filter((l) => !inWorktree(l));
     if (req.text) all = all.filter((l) => matches(l, req.text!));
     if (all.length === 0) return err("no sessions found");
-    // Stable sort: sessions from the current folder first, each group keeps its newest-first order.
     const here = fs.realpathSync(req.cwd);
-    const ordered = [...all.filter((l) => inFolder(l, here)), ...all.filter((l) => !inFolder(l, here))];
-    const labels = sessionLines(ordered, req.home, deviceName(req.env));
-    const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l })));
+    const groups = groupByFolder(all, here);
+    const ordered = groups.flatMap((g) => g.sessions);
+    // Labels are aligned over the whole list so the columns line up across groups.
+    const labels = sessionLines(ordered, req.home, deviceName(req.env), { folder: false });
+    const headers = groups.flatMap((g) => g.sessions.map(() => groupHeader(g, req.home)));
+    const chosen = await prompts.pickSession(ordered.map((l, i) => ({ label: labels[i]!, value: l, group: headers[i]! })));
 
     // Bucket mode only: bring this one session up to date. A failed sync never blocks the resume.
     const sessions = loaded.config.sessions;
@@ -204,7 +200,7 @@ function exec(spawn: SpawnFn, cmd: string, args: string[], o: { cwd: string; env
 }
 
 async function realPrompts(): Promise<Prompts> {
-  const { search, select, input, confirm } = await import("@inquirer/prompts");
+  const { search, select, input, confirm, Separator } = await import("@inquirer/prompts");
   return {
     pickSession: (items) =>
       search({
@@ -212,7 +208,15 @@ async function realPrompts(): Promise<Prompts> {
         pageSize: 15,
         source: (term) => {
           const t = (term ?? "").toLowerCase();
-          return items.filter((i) => i.label.toLowerCase().includes(t)).map((i) => ({ name: i.label, value: i.value }));
+          const choices: (InstanceType<typeof Separator> | { name: string; value: Listed })[] = [];
+          let previous: string | undefined;
+          for (const i of items) {
+            if (!i.label.toLowerCase().includes(t) && !i.group.toLowerCase().includes(t)) continue;
+            if (i.group !== previous) choices.push(new Separator(i.group));
+            previous = i.group;
+            choices.push({ name: i.label, value: i.value });
+          }
+          return choices;
         },
       }),
     pickAccount: (items) => select({ message: "Account", choices: items.map((i) => ({ name: i.label, value: i.value })) }),

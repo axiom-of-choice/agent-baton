@@ -216,7 +216,7 @@ describe("list and resume", () => {
     });
 
   it("list marks the row", async () => {
-    expect((await listReq()).lines[0]).toMatch(/ MERGED /);
+    expect((await listReq()).lines[1]).toMatch(/ MERGED /);
   });
 
   it("list --json carries the merged object", async () => {
@@ -225,7 +225,7 @@ describe("list and resume", () => {
 
   it("list has no mark without merged", async () => {
     put(path.join(state, "session-devices.json"), JSON.stringify({ [REL]: { device: "mac-a" } }));
-    expect((await listReq()).lines[0]).not.toContain("MERGED");
+    expect((await listReq()).lines[1]).not.toContain("MERGED");
   });
 
   it("resume prints the notice before launching, every time", async () => {
