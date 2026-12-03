@@ -5,7 +5,7 @@ import { renderMerged } from "../handoff/render.js";
 import { projectDirName } from "../handoff/transcripts.js";
 import { inWorktree, type Listed } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
-import { withSpinner } from "../spinner.js";
+import { type Spinner, withSpinner } from "../spinner.js";
 import { realIsTTY } from "../terminal.js";
 import { deviceName } from "../device.js";
 import { loadLanes } from "./lanes.js";
@@ -117,13 +117,14 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     // Bucket mode only: bring this one session up to date. A failed sync never blocks the resume.
     const sessions = loaded.config.sessions;
     if (!req.noSync && sessions?.bucket && (sessions.mode ?? "bucket") === "bucket") {
-      const sync =
-        req.syncSession ??
-        ((id: string) =>
-          runSessions({ sub: "sync", sessionId: id, home: req.home, env: req.env, configPath: req.configPath, makeRunner: req.makeRunner, makeStore: req.makeStore, isAlive: req.isAlive, now: req.now }));
+      // The injected sync has no spinner to feed; the real one reports its progress to ours.
+      const sync = (id: string, spinner: Spinner): Promise<SessionsResult> =>
+        req.syncSession
+          ? req.syncSession(id)
+          : runSessions({ sub: "sync", sessionId: id, spinner, home: req.home, env: req.env, configPath: req.configPath, makeRunner: req.makeRunner, makeStore: req.makeStore, isAlive: req.isAlive, now: req.now });
       let failure: string | undefined;
       try {
-        const out = await withSpinner(`syncing session ${chosen.sessionId.slice(0, 8)}`, () => sync(chosen.sessionId), spin);
+        const out = await withSpinner(`syncing session ${chosen.sessionId.slice(0, 8)}`, (s) => sync(chosen.sessionId, s), spin);
         if (out.exitCode !== 0) failure = out.lines.join("; ");
       } catch (e) {
         failure = msg(e);

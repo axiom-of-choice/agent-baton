@@ -4,7 +4,7 @@ import { branchesOf, switchBranch } from "../sessions/merge.js";
 import { generateKey } from "../sessions/crypto.js";
 import { checkFormat, SUPPORTED_FORMAT } from "../sessions/format.js";
 import { deviceName } from "../device.js";
-import { backfillDevices, belongsTo, forgetSession, forgottenDir, readDeviceCache, type Root, scan, syncRoots } from "../sessions/engine.js";
+import { backfillDevices, belongsTo, forgetSession, forgottenDir, readDeviceCache, type Action, type Root, scan, syncRoots } from "../sessions/engine.js";
 import { realRunner } from "../shim/runner.js";
 import { openBucketStore, type Store } from "../sessions/store.js";
 import { canonicalPath, resolvePath } from "../paths.js";
@@ -15,7 +15,7 @@ import { loadSummaryCache, saveSummaryCache } from "../sessions/summary-cache.js
 import { liveSessions, pidAlive } from "../sessions/live.js";
 import { loadLanes } from "./lanes.js";
 import { resolveConfigPath } from "./sync.js";
-import { type Spinner, withSpinner } from "../spinner.js";
+import { type Spinner, type SpinnerOptions, startSpinner, withSpinner } from "../spinner.js";
 import { realIsTTY } from "../terminal.js";
 
 export type StoreOptions = {
@@ -55,9 +55,26 @@ export type SessionsRequest = {
   yes?: boolean;
   isTTY?: boolean;
   confirm?: (message: string) => Promise<boolean>;
+  // sync only: a spinner owned by the caller gets progress but no live lines
+  spinner?: Spinner;
+  // sync only: streams for the live spinner (tests)
+  spinnerOptions?: SpinnerOptions;
 };
 
 export type SessionsResult = { lines: string[]; exitCode: number };
+
+/** The report lines of one sync action; none for `same`, `symlink` and `forgotten`, which are only counted. */
+function actionLines(a: Action, quiet: boolean | undefined): string[] {
+  if (a.kind === "conflict") return [`[conflict] ${a.rel} -> ${a.savedAs}`];
+  if (a.kind === "merged") {
+    const id = path.posix.basename(a.rel).replace(/\.jsonl$/, "");
+    return [
+      `[merged] ${a.rel}: ${a.branches} branches; continuing the one from ${hhmm(a.continuing.lastTimestamp)} ("${oneLine(a.continuing.firstUserText, 40)}"); laneswap sessions switch ${id} for another`,
+    ];
+  }
+  if (quiet || (a.kind !== "upload" && a.kind !== "download")) return [];
+  return a.kind === "upload" && a.revived ? [`[upload] ${a.rel}`, `[revived] ${a.rel}`] : [`[${a.kind}] ${a.rel}`];
+}
 
 const fail = (line: string): SessionsResult => ({ lines: [line], exitCode: 1 });
 const msg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -554,9 +571,31 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
   if (req.sub === "sync" && req.sessionId === "") return fail("--session needs a session id");
   const nowIso = (req.now ?? (() => new Date()))().toISOString();
   let actions;
+  // Live mode: a spinner on stderr and each action printed as it happens.
+  const live = !req.spinner && !req.quiet && !req.timestamp && (req.isTTY ?? Boolean(process.stderr.isTTY));
+  const spinner = req.spinner ?? (live ? startSpinner("reading local files", req.spinnerOptions) : undefined);
+  const printed = new Set<string>();
+  let up = 0;
+  let down = 0;
   try {
     if (!req.dryRun) for (const r of roots) if (r.missing) fs.mkdirSync(r.link);
     actions = await syncRoots({
+      onProgress: spinner
+        ? (p) =>
+            spinner.update(
+              p.phase === "read" ? `reading local files ${p.done}/${p.total}` : `syncing ${p.done}/${p.total} · ${up} up, ${down} down`,
+            )
+        : undefined,
+      onAction: spinner
+        ? (a) => {
+            if (a.kind === "upload") up++;
+            else if (a.kind === "download") down++;
+            if (!live) return;
+            const out = actionLines(a, req.quiet);
+            if (out.length > 0) printed.add(a.rel);
+            for (const line of out) spinner.print(line);
+          }
+        : undefined,
       only: req.sessionId === undefined ? undefined : (rel) => belongsTo(rel, req.sessionId as string),
       roots,
       store,
@@ -568,6 +607,8 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
     });
   } catch (err) {
     return fail(`sync failed: ${msg(err)}`);
+  } finally {
+    if (live) spinner?.stop();
   }
 
   const lines: string[] = [];
@@ -585,16 +626,7 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
       skipped.set(at, (skipped.get(at) ?? 0) + 1);
       continue;
     }
-    if (a.kind === "conflict") lines.push(`[conflict] ${a.rel} -> ${a.savedAs}`);
-    else if (a.kind === "merged") {
-      const id = path.posix.basename(a.rel).replace(/\.jsonl$/, "");
-      lines.push(
-        `[merged] ${a.rel}: ${a.branches} branches; continuing the one from ${hhmm(a.continuing.lastTimestamp)} ("${oneLine(a.continuing.firstUserText, 40)}"); laneswap sessions switch ${id} for another`,
-      );
-    } else if (!req.quiet) {
-      lines.push(`[${a.kind}] ${a.rel}`);
-      if (a.kind === "upload" && a.revived) lines.push(`[revived] ${a.rel}`);
-    }
+    if (!printed.has(a.rel)) lines.push(...actionLines(a, req.quiet));
   }
   if (!req.quiet) {
     if (counts.forgotten > 0) {

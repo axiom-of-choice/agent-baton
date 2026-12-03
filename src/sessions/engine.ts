@@ -208,6 +208,8 @@ const safeDate = (iso: string): string => iso.replace(/[^A-Za-z0-9_-]/g, "-");
 
 type Local = { abs: string; data: Uint8Array; sha: string };
 
+export type SyncProgress = { phase: "read" | "compare"; done: number; total: number };
+
 export async function syncRoots(o: {
   roots: Root[];
   store: Store;
@@ -218,6 +220,10 @@ export async function syncRoots(o: {
   nowIso: string;
   /** Only rels (profile-prefixed) that pass are synced; every other manifest and state entry is left as it was. */
   only?: (rel: string) => boolean;
+  /** Called while reading local files and while comparing; `done === total` at the end of each phase. */
+  onProgress?: (p: SyncProgress) => void;
+  /** Called once per rel with the first action that is not `same`, as it is decided. */
+  onAction?: (a: Action) => void;
 }): Promise<Action[]> {
   const { roots, store, key, dryRun, only } = o;
   const seenProfiles = new Set<string>();
@@ -230,7 +236,12 @@ export async function syncRoots(o: {
   // What this run wrote, so a retry after a failed manifest write still knows who wrote the object.
   const putSeen = new Map<string, { sha: string; device?: string }>();
   const results = new Map<string, Action>();
+  const announced = new Set<string>();
   const record = (a: Action): void => {
+    if (o.onAction && a.kind !== "same" && !announced.has(a.rel)) {
+      announced.add(a.rel);
+      o.onAction(a);
+    }
     const prev = results.get(a.rel);
     if (!prev || prev.kind === "same" || a.kind !== "same") results.set(a.rel, a);
   };
@@ -277,22 +288,23 @@ export async function syncRoots(o: {
     let manifestChanged = false;
 
     const local = new Map<string, Local>();
-    for (const r of roots) {
-      for (const within of scan(r.dir)) {
-        const abs = path.join(r.dir, ...within.split("/"));
-        let data: Uint8Array;
-        try {
-          data = readFileSync(abs);
-        } catch {
-          continue;
-        }
+    const files = roots.flatMap((r) => scan(r.dir).map((within) => ({ r, within })));
+    let read = 0;
+    for (const { r, within } of files) {
+      const abs = path.join(r.dir, ...within.split("/"));
+      try {
+        const data = readFileSync(abs);
         local.set(`${r.profile}/${within}`, { abs, data, sha: sha(data) });
+      } catch {
+        /* unreadable: skipped */
       }
+      o.onProgress?.({ phase: "read", done: ++read, total: files.length });
     }
 
-    const rels = [...new Set([...local.keys(), ...Object.keys(manifest)])].sort();
-    for (const rel of rels) {
-      if (only && !only(rel)) continue;
+    const rels = [...new Set([...local.keys(), ...Object.keys(manifest)])].sort().filter((rel) => !only || only(rel));
+    for (const [i, rel] of rels.entries()) {
+      // Reports the rels finished so far; the loop body has many early exits.
+      if (i > 0) o.onProgress?.({ phase: "compare", done: i, total: rels.length });
       // A symlinked folder (e.g. memory -> shared dir) would make writes land outside the profile.
       const slash = rel.indexOf("/");
       const rootDir = slash > 0 ? rootOf.get(rel.slice(0, slash)) : undefined;
@@ -550,6 +562,7 @@ export async function syncRoots(o: {
       }
     }
 
+    o.onProgress?.({ phase: "compare", done: rels.length, total: rels.length });
     if (dryRun) return;
     if (manifestChanged) {
       await writeManifest(store, key, next, manifestEtag);
