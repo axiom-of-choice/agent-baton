@@ -18,9 +18,10 @@ import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { handoffNote } from "./commands/handoff-note.js";
 import { pickup } from "./commands/pickup.js";
 import { usage, usageCheck } from "./commands/usage.js";
-import { type HookIo, handoffRead, readProcessStdin, stoppedForFolder } from "./handoff/hooks.js";
+import { type HookIo, handoffRead, readProcessStdin, startBackgroundSessionSync, stoppedForFolder } from "./handoff/hooks.js";
 import { renderStopped } from "./handoff/render.js";
 import { realRunner, type Runner } from "./shim/runner.js";
+import { autoSyncWarning, runAutoSync } from "./sessions/autosync.js";
 import { VERSION } from "./version.js";
 
 export type CliDeps = {
@@ -33,6 +34,11 @@ export type CliDeps = {
   stdin: () => Promise<string>;
   makeStore?: (o: StoreOptions) => Store;
   now?: () => Date;
+  // Default to the real process; tests inject them.
+  platform?: NodeJS.Platform;
+  uid?: number;
+  execPath?: string;
+  argv1?: string;
 };
 
 function defaultDeps(): CliDeps {
@@ -46,19 +52,20 @@ function defaultDeps(): CliDeps {
   };
 }
 
-function addApplyCommand(program: Command, name: string, mode: Mode, description: string): void {
+function addApplyCommand(program: Command, name: string, mode: Mode, description: string, deps: CliDeps): void {
   program
     .command(name)
     .description(description)
     .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
     .action(async (opts: { config?: string }) => {
-      const home = os.homedir();
-      const out = await runCommand({
-        mode,
-        configPath: resolveConfigPath(opts.config, process.env, home),
-        home,
-      });
+      const home = deps.home;
+      const configPath = resolveConfigPath(opts.config, deps.env, home);
+      const out = await runCommand({ mode, configPath, home });
       for (const line of out.lines) console.log(line);
+      if (mode === "sync") {
+        const warning = autoSyncWarning({ configPath, home, platform: deps.platform ?? process.platform });
+        if (warning !== undefined) console.log(warning);
+      }
       process.exitCode = out.exitCode;
     });
 }
@@ -272,6 +279,46 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
   add("sync", "upload and download session transcripts", true);
   add("status", "show mode, roots and counts", false);
   sessions
+    .command("sync-detached", { hidden: true })
+    .description("SessionEnd hook: start a background sync and return at once")
+    .action(() => {
+      startBackgroundSessionSync({
+        ...makeHookIo(deps),
+        spawn: deps.spawn,
+        execPath: deps.execPath,
+        argv1: deps.argv1,
+      });
+    });
+  const autoSync = sessions
+    .command("auto-sync")
+    .description("run the session sync every sessions.autoSync minutes with a macOS LaunchAgent");
+  for (const [action, description] of [
+    ["install", "write and load the LaunchAgent"],
+    ["uninstall", "unload and delete the LaunchAgent"],
+    ["status", "show whether the LaunchAgent is installed and loaded"],
+  ] as const) {
+    autoSync
+      .command(action)
+      .description(description)
+      .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+      .action(async (opts: { config?: string }) => {
+        const script = deps.argv1 ?? process.argv[1];
+        const out = await runAutoSync({
+          action,
+          home: deps.home,
+          env: deps.env,
+          configPath: resolveConfigPath(opts.config, deps.env, deps.home),
+          platform: deps.platform ?? process.platform,
+          uid: deps.uid ?? process.getuid?.() ?? 0,
+          nodePath: deps.execPath ?? process.execPath,
+          cliPath: script ? realpathSync(script) : "",
+          launchctl: deps.makeRunner("launchctl"),
+        });
+        for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+        process.exitCode = out.exitCode;
+      });
+  }
+  sessions
     .command("switch")
     .description("list a session's branches, or choose which one claude continues")
     .argument("<session-id>", "session id (the transcript file name without .jsonl)")
@@ -414,7 +461,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
     .command("device")
     .description("print the device name used to pick per-device folders")
     .action(() => console.log(deviceName(deps.env)));
-  addApplyCommand(program, "sync", "sync", "apply the manifests: write files and configure agent-shim");
+  addApplyCommand(program, "sync", "sync", "apply the manifests: write files and configure agent-shim", deps);
   program
     .command("login")
     .description("add missing agent-shim identities and sign in to accounts")
@@ -457,7 +504,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
       process.exitCode = out.exitCode;
     });
-  addApplyCommand(program, "check", "check", "report what sync would change, without changing anything");
+  addApplyCommand(program, "check", "check", "report what sync would change, without changing anything", deps);
   addLaunchCommand(program, "run", "launch the agent for the lane that owns this directory", deps, true);
   addLaunchCommand(program, "which", "show the agent, account and command that run would use", deps, false);
   addHandoffCommand(program, deps);

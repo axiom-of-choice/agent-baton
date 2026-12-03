@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { branchesOf, switchBranch } from "../sessions/merge.js";
 import { generateKey } from "../sessions/crypto.js";
+import { checkFormat, SUPPORTED_FORMAT } from "../sessions/format.js";
 import { deviceName } from "../device.js";
 import { backfillDevices, forgetSession, forgottenDir, readDeviceCache, type Root, scan, syncRoots } from "../sessions/engine.js";
 import { realRunner } from "../shim/runner.js";
@@ -513,6 +514,20 @@ async function runSessionsUnlocked(req: SessionsRequest): Promise<SessionsResult
     region: bucket.region,
     ...creds,
   });
+
+  let format;
+  try {
+    format = await checkFormat(store);
+  } catch (err) {
+    return fail(`sync failed: ${msg(err)}`);
+  }
+  if (!format.ok) {
+    return fail(
+      Number.isNaN(format.format)
+        ? "the bucket's _format object is unreadable; upgrade laneswap or check the bucket"
+        : `the bucket uses session format ${format.format}; this laneswap supports format ${SUPPORTED_FORMAT}. Upgrade laneswap on this Mac`,
+    );
+  }
 
   if (req.sub === "forget") return forgetCommand(req, roots, store, key, stateDir, stateFile);
 
