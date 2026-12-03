@@ -89,6 +89,8 @@ export function listSessions(o: {
   launches?: Map<string, Launch>;
   // Updated in place: a summary is reused when size and mtime match; files not seen this pass are dropped.
   cache?: SummaryCache;
+  // Called with the number of groups finished so far, before each group and once more at the end.
+  onProgress?: (done: number, total: number) => void;
 }): Listed[] {
   // Several identities share one projects folder, so roots are deduped by realpath.
   const roots = new Map<string, string>();
@@ -144,7 +146,9 @@ export function listSessions(o: {
 
   const out: Listed[] = [];
   const visited = new Set<string>();
+  let done = 0;
   for (const [, group] of groups) {
+    o.onProgress?.(done++, groups.size);
     const c = group[0]!;
     let s: SessionSummary;
     try {
@@ -177,6 +181,7 @@ export function listSessions(o: {
       (s.owner !== undefined ? (o.names.get(s.owner) ?? s.owner.slice(0, 8)) : (o.profileOf(c.root) ?? "?"));
     out.push({ ...s, account, cwdExists: s.lastCwd !== undefined && isDir(s.lastCwd) });
   }
+  o.onProgress?.(groups.size, groups.size);
   if (o.cache) {
     for (const k of [...o.cache.keys()]) if (!visited.has(k)) o.cache.delete(k);
   }

@@ -15,6 +15,7 @@ import { loadSummaryCache, saveSummaryCache } from "../sessions/summary-cache.js
 import { liveSessions, pidAlive } from "../sessions/live.js";
 import { loadLanes } from "./lanes.js";
 import { resolveConfigPath } from "./sync.js";
+import { type Spinner, withSpinner } from "../spinner.js";
 import { realIsTTY } from "../terminal.js";
 
 export type StoreOptions = {
@@ -232,6 +233,7 @@ export async function collectListed(
   config: { agentShimBin: string },
   lanes: { accounts: { kind: string; configDir?: string }[] }[],
   stateDir: string,
+  spinner?: Spinner,
 ): Promise<Listed[]> {
   const { roots, identities } = await sessionRoots(config, lanes, req.makeRunner ?? realRunner);
   const nowMs = (req.now ?? (() => new Date()))().getTime();
@@ -247,6 +249,7 @@ export async function collectListed(
     sinceMs: nowMs - (req.days ?? 14) * 86_400_000,
     launches: readLaunches(path.join(stateDir, "launches.jsonl")),
     cache,
+    onProgress: (d, t) => spinner?.update(`reading sessions ${d}/${t}`),
   });
   try {
     saveSummaryCache(cacheFile, cache);
@@ -279,7 +282,9 @@ async function listCommand(
 ): Promise<SessionsResult> {
   let all: Listed[];
   try {
-    all = await collectListed(req, config, lanes, stateDir);
+    all = await withSpinner("loading sessions", (s) => collectListed(req, config, lanes, stateDir, s), {
+      enabled: Boolean(process.stderr.isTTY),
+    });
   } catch (err) {
     return fail(msg(err));
   }
