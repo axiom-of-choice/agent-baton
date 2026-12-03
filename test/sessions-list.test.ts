@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { projectDirName } from "../src/handoff/transcripts.js";
 import { accountNames, deviceLabel, inWorktree, listSessions, readLaunches, recordLaunch } from "../src/sessions/list.js";
+import type { SummaryCache } from "../src/sessions/summary-cache.js";
 
 let tmp: string;
 beforeEach(() => {
@@ -190,5 +191,55 @@ describe("deviceLabel", () => {
     expect(deviceLabel(undefined, undefined, "mac-a")).toBe("?");
     expect(deviceLabel(null, "mac-b", "mac-a")).toBe("?→mac-b");
     expect(deviceLabel("mac-b", null, "mac-a")).toBe("mac-b");
+  });
+});
+
+describe("listSessions summary cache", () => {
+  const withTitle = (id: string, title: string): string =>
+    [
+      line({ type: "user", timestamp: "2026-11-20T10:00:00Z", cwd: tmp, message: { content: `hello ${id}` } }),
+      line({ aiTitle: title }),
+    ].join("\n");
+
+  it("reuses a summary while size and mtime match, and rereads when the size changes", () => {
+    const root = path.join(tmp, "projects");
+    const file = session(root, "-a", "s1", { ts: "2026-11-20T10:00:00Z" });
+    writeFileSync(file, withTitle("s1", "AAAA"));
+    const cache: SummaryCache = new Map();
+    expect(listSessions({ ...base, roots: [root], cache })[0]?.title).toBe("AAAA");
+
+    // Whole-second mtime, so restoring it is exact.
+    const fixed = new Date("2026-11-20T10:00:00Z");
+    utimesSync(file, fixed, fixed);
+    listSessions({ ...base, roots: [root], cache });
+    writeFileSync(file, withTitle("s1", "BBBB"));
+    utimesSync(file, fixed, fixed);
+    expect(listSessions({ ...base, roots: [root], cache })[0]?.title).toBe("AAAA");
+
+    writeFileSync(file, withTitle("s1", "CCCCCC"));
+    utimesSync(file, fixed, fixed);
+    expect(listSessions({ ...base, roots: [root], cache })[0]?.title).toBe("CCCCCC");
+  });
+
+  it("does not let the home-file remap change the cached summary", () => {
+    const root = path.join(tmp, "projects");
+    const real = session(root, "-old", "s1", { ts: "2026-11-20T10:00:00Z" });
+    mkdirSync(path.join(root, "-new"));
+    symlinkSync(real, path.join(root, "-new", "s1.jsonl"));
+    const cache: SummaryCache = new Map();
+    listSessions({ ...base, roots: [root], cache });
+    expect(cache.get(real)?.summary.file).toBe(real);
+  });
+
+  it("drops a deleted file from the cache", () => {
+    const root = path.join(tmp, "projects");
+    const keep = session(root, "-a", "s1", { ts: "2026-11-20T10:00:00Z" });
+    const gone = session(root, "-b", "s2", { ts: "2026-11-21T10:00:00Z" });
+    const cache: SummaryCache = new Map();
+    listSessions({ ...base, roots: [root], cache });
+    expect([...cache.keys()].sort()).toEqual([keep, gone].sort());
+    rmSync(gone);
+    listSessions({ ...base, roots: [root], cache });
+    expect([...cache.keys()]).toEqual([keep]);
   });
 });

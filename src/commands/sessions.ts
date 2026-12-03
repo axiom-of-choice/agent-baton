@@ -11,6 +11,7 @@ import { canonicalPath, resolvePath } from "../paths.js";
 import { identityDirectories } from "../handoff/hooks.js";
 import type { Runner } from "../shim/runner.js";
 import { accountNames, deviceLabel, inWorktree, type Listed, listSessions, readLaunches } from "../sessions/list.js";
+import { loadSummaryCache, saveSummaryCache } from "../sessions/summary-cache.js";
 import { liveSessions, pidAlive } from "../sessions/live.js";
 import { loadLanes } from "./lanes.js";
 import { resolveConfigPath } from "./sync.js";
@@ -237,13 +238,21 @@ export async function collectListed(
   // Identity projects folders are all symlinks to ~/.claude/projects, so they say nothing about the account.
   const identityRoots = new Set([...identities.values()].map((d) => path.join(d, "projects")));
   const live = liveSessions([path.join(req.home, ".claude"), ...roots.map((r) => path.dirname(r))], req.isAlive ?? pidAlive);
+  const cacheFile = path.join(stateDir, "summary-cache.json");
+  const cache = loadSummaryCache(cacheFile);
   const listed = listSessions({
     roots,
     names: accountNames(identities),
     profileOf: (root) => (identityRoots.has(root) ? undefined : tilde(path.dirname(root), req.home)),
     sinceMs: nowMs - (req.days ?? 14) * 86_400_000,
     launches: readLaunches(path.join(stateDir, "launches.jsonl")),
+    cache,
   });
+  try {
+    saveSummaryCache(cacheFile, cache);
+  } catch {
+    // an unwritable cache must not break the listing
+  }
   const thisDevice = deviceName(req.env);
   const devices = readDeviceCache(stateDir);
   // A listed file sits under the realpath of a synced root; its rel is <profile>/<path under projects>.
