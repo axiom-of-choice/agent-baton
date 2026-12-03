@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { projectDirName } from "../handoff/transcripts.js";
 import type { Merged } from "./engine.js";
+import type { SummaryCache } from "./summary-cache.js";
 import { type SessionSummary, summarize } from "./summary.js";
 
 export type AccountNames = Map<string, string>; // accountUuid -> agent-shim identity name
@@ -86,6 +87,8 @@ export function listSessions(o: {
   profileOf: (root: string) => string | undefined;
   sinceMs?: number;
   launches?: Map<string, Launch>;
+  // Updated in place: a summary is reused when size and mtime match; files not seen this pass are dropped.
+  cache?: SummaryCache;
 }): Listed[] {
   // Several identities share one projects folder, so roots are deduped by realpath.
   const roots = new Map<string, string>();
@@ -140,18 +143,26 @@ export function listSessions(o: {
   }
 
   const out: Listed[] = [];
+  const visited = new Set<string>();
   for (const [, group] of groups) {
     const c = group[0]!;
-    let text: string;
+    let s: SessionSummary;
     try {
       // mtime is never older than the last line, so it is only a cheap pre-skip; import and sync refresh it.
-      const mtimeMs = fs.statSync(c.file).mtimeMs;
+      const { size, mtimeMs } = fs.statSync(c.file);
       if (o.sinceMs !== undefined && mtimeMs < o.sinceMs) continue;
-      text = fs.readFileSync(c.file, "utf8");
+      visited.add(c.file);
+      const hit = o.cache?.get(c.file);
+      if (hit && hit.size === size && hit.mtimeMs === mtimeMs) {
+        s = { ...hit.summary, file: c.file };
+      } else {
+        s = summarize(c.file, fs.readFileSync(c.file, "utf8"));
+        o.cache?.set(c.file, { size, mtimeMs, summary: s });
+        s = { ...s };
+      }
     } catch {
       continue;
     }
-    const s = summarize(c.file, text);
     // Nothing to resume from: no timestamp and no folder.
     if (s.lastTimestamp === undefined && s.lastCwd === undefined) continue;
     if (o.sinceMs !== undefined && !((Date.parse(s.lastTimestamp ?? "") || 0) >= o.sinceMs)) continue;
@@ -165,6 +176,9 @@ export function listSessions(o: {
       launched ??
       (s.owner !== undefined ? (o.names.get(s.owner) ?? s.owner.slice(0, 8)) : (o.profileOf(c.root) ?? "?"));
     out.push({ ...s, account, cwdExists: s.lastCwd !== undefined && isDir(s.lastCwd) });
+  }
+  if (o.cache) {
+    for (const k of [...o.cache.keys()]) if (!visited.has(k)) o.cache.delete(k);
   }
   const ts = (l: Listed): number => Date.parse(l.lastTimestamp ?? "") || 0;
   // Claude copies the whole transcript into the slug of every worktree a session enters, so one
