@@ -632,9 +632,26 @@ describe("list", () => {
     const { makeRunner } = setup();
     const out = await req({ makeRunner });
     expect(out.exitCode).toBe(0);
-    expect(out.lines).toHaveLength(2);
-    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}\? {9}~\/proj {10}first {2}aaaaaaaa$/);
-    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {5}\? {2}LIMIT {2}~\/gone \(moved\) {2}A title {2}bbbbbbbb$/);
+    expect(out.lines).toHaveLength(4);
+    expect(out.lines[0]).toBe("── ~/gone (moved) ──");
+    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}bravo {5}\? {2}LIMIT {2}A title {2}bbbbbbbb$/);
+    expect(out.lines[2]).toBe("── ~/proj ──");
+    expect(out.lines[3]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}\? {9}first {2}aaaaaaaa$/);
+  });
+
+  it("puts the group of the current folder first, with (current) in its header", async () => {
+    const { makeRunner, proj } = setup();
+    const out = await req({ makeRunner, cwd: proj });
+    expect(out.lines.filter((l) => l.startsWith("──"))).toEqual(["── ~/proj (current) ──", "── ~/gone (moved) ──"]);
+    expect(out.lines[1]).toContain("aaaaaaaa");
+    expect(out.lines[3]).toContain("bbbbbbbb");
+  });
+
+  it("--json keeps the flat newest-first list, whatever the folder", async () => {
+    const { makeRunner, proj } = setup();
+    const ids = async (cwd: string) => JSON.parse((await req({ makeRunner, json: true, cwd })).lines[0]!).map((l: { sessionId: string }) => l.sessionId);
+    expect(await ids(proj)).toEqual(["bbbbbbbb-2222", "aaaaaaaa-1111"]);
+    expect(await ids(home)).toEqual(["bbbbbbbb-2222", "aaaaaaaa-1111"]);
   });
 
   it("hides subagent worktree sessions unless --all", async () => {
@@ -644,9 +661,9 @@ describe("list", () => {
     sess(path.join(home, "id", "bravo"), "cccccccc-3333", [
       { type: "user", timestamp: "2026-11-23T07:00:00.000Z", cwd: wt, message: { content: "in worktree" } },
     ]);
-    expect((await req({ makeRunner })).lines).toHaveLength(2);
+    expect((await req({ makeRunner })).lines).toHaveLength(4);
     const all = await req({ makeRunner, all: true });
-    expect(all.lines).toHaveLength(3);
+    expect(all.lines).toHaveLength(6);
     expect(all.lines.join("\n")).toContain("cccccccc");
   });
 
@@ -662,14 +679,14 @@ describe("list", () => {
   it("--stopped keeps only the limit session", async () => {
     const { makeRunner } = setup();
     const out = await req({ makeRunner, stopped: true });
-    expect(out.lines).toHaveLength(1);
-    expect(out.lines[0]).toContain("bbbbbbbb");
+    expect(out.lines).toHaveLength(2);
+    expect(out.lines[1]).toContain("bbbbbbbb");
   });
 
   it("--here keeps sessions that ran in or below the current folder", async () => {
     const { makeRunner, proj } = setup();
-    expect((await req({ makeRunner, here: true, cwd: proj })).lines).toHaveLength(1);
-    expect((await req({ makeRunner, here: true, cwd: home })).lines).toHaveLength(2);
+    expect((await req({ makeRunner, here: true, cwd: proj })).lines).toHaveLength(2);
+    expect((await req({ makeRunner, here: true, cwd: home })).lines).toHaveLength(4);
     expect((await req({ makeRunner, here: true, cwd: path.join(home, "other") })).lines).toHaveLength(0);
   });
 
@@ -684,7 +701,7 @@ describe("list", () => {
       { type: "user", timestamp: "2026-10-01T09:00:00.000Z", cwd: home, message: { content: "old" } },
     ]);
     const out = await req({ makeRunner, days: 2 });
-    expect(out.lines).toHaveLength(2);
+    expect(out.lines).toHaveLength(4);
     expect(out.lines.join("\n")).not.toContain("eeeeeeee");
   });
 
@@ -692,27 +709,26 @@ describe("list", () => {
     const { makeRunner } = setup();
     sess(path.join(home, "id", "bravo"), "ffffffff-6666", [{ type: "ai-title", aiTitle: "Empty" }]);
     const out = await req({ makeRunner, all: true });
-    expect(out.lines).toHaveLength(2);
+    expect(out.lines).toHaveLength(4);
     expect(out.lines.join("\n")).not.toContain("ffffffff");
   });
 
   it("aligns columns to the widest value and omits LIMIT when nobody has it", async () => {
     const { makeRunner } = setup();
     const out = await req({ makeRunner, here: true, cwd: path.join(home, "proj") });
-    expect(out.lines).toHaveLength(1);
-    expect(out.lines[0]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}\? {2}~\/proj {2}first {2}aaaaaaaa$/);
+    expect(out.lines).toHaveLength(2);
+    expect(out.lines[1]).toMatch(/^\d\d-\d\d \d\d:\d\d {2}personal {2}\? {2}first {2}aaaaaaaa$/);
   });
 
-  it("truncates a long folder to 50 chars with a leading ellipsis", async () => {
+  it("shows a long folder in full in its group header", async () => {
     const { makeRunner } = setup();
     const long = path.join(home, "x".repeat(60));
     mkdirSync(long, { recursive: true });
     sess(path.join(home, "id", "bravo"), "99999999-7777", [
       { type: "user", timestamp: "2026-11-23T07:00:00.000Z", cwd: long, message: { content: "long" } },
     ]);
-    const l = (await req({ makeRunner })).lines.find((x) => x.includes("99999999"))!;
-    const folder = /…\S+/.exec(l)![0];
-    expect(folder).toHaveLength(50);
+    const lines = (await req({ makeRunner })).lines;
+    expect(lines[lines.findIndex((x) => x.includes("99999999")) - 1]).toBe(`── ~/${"x".repeat(60)} ──`);
   });
 
   it("shows OPEN for a session with a live process, and openPid in --json", async () => {
@@ -720,8 +736,8 @@ describe("list", () => {
     put(path.join(home, "id", "bravo", "sessions", "77.json"), JSON.stringify({ pid: 77, sessionId: "bbbbbbbb-2222", cwd: "/x" }));
     put(path.join(home, "id", "bravo", "sessions", "78.json"), JSON.stringify({ pid: 78, sessionId: "aaaaaaaa-1111" }));
     const out = await req({ makeRunner, isAlive: (pid) => pid === 77 });
-    expect(out.lines[0]).toMatch(/bravo {5}\? {2}LIMIT {2}OPEN {2}~\/gone \(moved\)/);
-    expect(out.lines[1]).not.toContain("OPEN");
+    expect(out.lines[1]).toMatch(/bravo {5}\? {2}LIMIT {2}OPEN {2}A title/);
+    expect(out.lines[3]).not.toContain("OPEN");
     const json = JSON.parse((await req({ makeRunner, json: true, isAlive: (pid) => pid === 77 })).lines[0]!);
     expect(json[0].openPid).toBe(77);
     expect(json[1].openPid).toBeUndefined();
@@ -764,7 +780,7 @@ describe("list", () => {
     it("shows ? for every session when there is no cache", async () => {
       const { makeRunner } = synced(undefined);
       const out = await req({ makeRunner });
-      expect(out.lines.find((l) => l.includes("11111111"))).toMatch(/\d\d:\d\d {2}\? {2}\? {2}~ /);
+      expect(out.lines.find((l) => l.includes("11111111"))).toMatch(/\d\d:\d\d {2}\? {2}\? {2}11111111/);
       const data = JSON.parse((await req({ makeRunner, json: true })).lines[0]!);
       expect(data[0]).toMatchObject({ device: null, lastDevice: null, local: false });
     });

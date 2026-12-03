@@ -11,6 +11,7 @@ import { canonicalPath, resolvePath } from "../paths.js";
 import { identityDirectories } from "../handoff/hooks.js";
 import type { Runner } from "../shim/runner.js";
 import { accountNames, deviceLabel, inWorktree, type Listed, listSessions, readLaunches } from "../sessions/list.js";
+import { groupByFolder, groupHeader, tilde } from "../sessions/group.js";
 import { loadSummaryCache, saveSummaryCache } from "../sessions/summary-cache.js";
 import { liveSessions, pidAlive } from "../sessions/live.js";
 import { loadLanes } from "./lanes.js";
@@ -210,14 +211,14 @@ function switchSession(roots: LocalRoot[], id: string, to: number | undefined, o
 
 const pad2 = (n: number): string => String(n).padStart(2, "0");
 
-export function tilde(p: string, home: string): string {
-  return p === home ? "~" : p.startsWith(`${home}${path.sep}`) ? `~${p.slice(home.length)}` : p;
-}
+export { tilde };
 
 const FOLDER_MAX = 50;
 
 // MM-DD HH:mm  account  device  LIMIT  OPEN  MERGED  folder  title  id8
-export function sessionLines(list: Listed[], home: string, thisDevice: string): string[] {
+// With `folder: false` the folder column is left out (the caller shows it as a group header).
+export function sessionLines(list: Listed[], home: string, thisDevice: string, o: { folder?: boolean } = {}): string[] {
+  const withFolder = o.folder ?? true;
   const rows = list.map((l) => {
     const d = new Date(l.lastTimestamp ?? "");
     const when = Number.isNaN(d.getTime())
@@ -225,9 +226,10 @@ export function sessionLines(list: Listed[], home: string, thisDevice: string): 
       : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     let folder = l.lastCwd === undefined ? "?" : `${tilde(l.lastCwd, home)}${l.cwdExists ? "" : " (moved)"}`;
     if (folder.length > FOLDER_MAX) folder = `…${folder.slice(-(FOLDER_MAX - 1))}`;
-    return { cols: [when, l.account, deviceLabel(l.device, l.lastDevice, thisDevice), l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : l.openJob === undefined ? "OPEN" : "BG", l.merged === undefined ? "" : "MERGED", folder], tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
+    const cols = [when, l.account, deviceLabel(l.device, l.lastDevice, thisDevice), l.stopped ? "LIMIT" : "", l.openPid === undefined ? "" : l.openJob === undefined ? "OPEN" : "BG", l.merged === undefined ? "" : "MERGED"];
+    return { cols: withFolder ? [...cols, folder] : cols, tail: [oneLine(l.title ?? l.firstUserText ?? "", 80), l.sessionId.slice(0, 8)] };
   });
-  const widths = [0, 1, 2, 3, 4, 5, 6].map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
+  const widths = (withFolder ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4, 5]).map((i) => Math.max(...rows.map((r) => r.cols[i]!.length)));
   return rows.map((r) =>
     [...r.cols.map((c, i) => c.padEnd(widths[i]!)).filter((_, i) => widths[i]! > 0), ...r.tail].join("  "),
   );
@@ -317,7 +319,12 @@ async function listCommand(
     );
   }
   if (req.json) return { lines: [JSON.stringify(out, null, 2)], exitCode: 0 };
-  return { lines: sessionLines(out, req.home, deviceName(req.env)), exitCode: 0 };
+  const here = req.cwd ?? process.cwd();
+  const groups = groupByFolder(out, fs.existsSync(here) ? fs.realpathSync(here) : here);
+  const rows = sessionLines(groups.flatMap((g) => g.sessions), req.home, deviceName(req.env), { folder: false });
+  let next = 0;
+  const lines = groups.flatMap((g) => [groupHeader(g, req.home), ...rows.slice(next, (next += g.sessions.length))]);
+  return { lines, exitCode: 0 };
 }
 
 function branchedCount(roots: LocalRoot[]): number {

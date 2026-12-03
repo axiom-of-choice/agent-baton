@@ -59,7 +59,7 @@ function fakeSpawn() {
 
 function prompts(over: Partial<Prompts> = {}) {
   return {
-    pickSession: vi.fn(async (items: { label: string; value: Listed }[]) => items[0]!.value),
+    pickSession: vi.fn(async (items: { label: string; value: Listed; group: string }[]) => items[0]!.value),
     pickAccount: vi.fn(async (items: { value: string }[]) => items[0]!.value),
     askFolder: vi.fn(async () => proj),
     confirmResume: vi.fn(async () => true),
@@ -190,6 +190,28 @@ describe("resume", () => {
     const p = prompts();
     await resume(req({ prompts: p, days: 36500 }), quiet);
     expect(p.pickSession.mock.calls[0]![0].map((i) => i.value.sessionId)).toEqual([ID, "33333333-cccc"]);
+  });
+
+  it("orders the picker by folder group and gives each item its group header", async () => {
+    const other = path.join(home, "alpha", "other");
+    const third = path.join(home, "alpha", "third");
+    fs.mkdirSync(other);
+    fs.mkdirSync(third);
+    fs.utimesSync(session("33333333-cccc", other), 1, 1);
+    session("55555555-eeee", third, [{ type: "user", timestamp: "2999-01-01T00:00:00.000Z", cwd: third, message: { content: "later" } }]);
+    session(ID, proj);
+    session("66666666-ffff", proj);
+    const p = prompts();
+    await resume(req({ prompts: p, days: 36500 }), quiet);
+    const items = p.pickSession.mock.calls[0]![0];
+    expect(items.map((i) => i.value.sessionId).sort()).toEqual([ID, "33333333-cccc", "55555555-eeee", "66666666-ffff"]);
+    expect(items.map((i) => i.group)).toEqual([
+      "── ~/alpha/webapp (current) ──",
+      "── ~/alpha/webapp (current) ──",
+      "── ~/alpha/third ──",
+      "── ~/alpha/other ──",
+    ]);
+    expect(items.every((i) => !i.label.includes("~/alpha"))).toBe(true);
   });
 
   it("hard-links a renamed folder's session into the new folder without touching the original", async () => {
