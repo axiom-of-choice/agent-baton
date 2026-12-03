@@ -16,6 +16,7 @@ import { addAccount, listAccounts, removeAccount } from "./commands/account.js";
 import { lanesList } from "./commands/lanes-list.js";
 import { laneAdd } from "./commands/lane-add.js";
 import { runConfig } from "./commands/config.js";
+import { sessionsLog, status } from "./commands/status.js";
 import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
 import { handoffNote } from "./commands/handoff-note.js";
@@ -84,6 +85,12 @@ function parseAccount(value: string): number | string {
 function parseDays(value: string): number {
   const n = Number(value);
   if (!(n > 0)) throw new InvalidArgumentError("must be a positive number of days");
+  return n;
+}
+
+function parseLines(value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new InvalidArgumentError("must be a positive whole number");
   return n;
 }
 
@@ -325,6 +332,16 @@ function addSessionsCommand(program: Command, deps: CliDeps): void {
       process.exitCode = out.exitCode;
     });
   }
+  sessions
+    .command("log")
+    .description("print the end of the auto-sync log (<stateDir>/sessions-sync.log)")
+    .option("-n, --lines <n>", "how many lines to print", parseLines, 40)
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .action((opts: { lines: number; config?: string }) => {
+      const out = sessionsLog({ configPath: resolveConfigPath(opts.config, deps.env, deps.home), home: deps.home, lines: opts.lines });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
   sessions
     .command("switch")
     .description("list a session's branches, or choose which one claude continues")
@@ -604,6 +621,23 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
     .action((opts: { json?: boolean; config?: string }) => {
       const out = lanesList({ configPath: resolveConfigPath(opts.config, deps.env, deps.home), home: deps.home, json: opts.json === true });
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  program
+    .command("status")
+    .description("show the lane, account, usage, handoff note and session sync state for this directory")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .action(async (opts: { config?: string }) => {
+      const out = await status({
+        cwd: deps.cwd,
+        home: deps.home,
+        env: deps.env,
+        configPath: opts.config,
+        makeRunner: deps.makeRunner,
+        platform: deps.platform ?? process.platform,
+        uid: deps.uid ?? process.getuid?.() ?? 0,
+      });
+      for (const line of out.lines) console.log(line);
       process.exitCode = out.exitCode;
     });
   addApplyCommand(program, "check", "check", "report what sync would change, without changing anything", deps);
