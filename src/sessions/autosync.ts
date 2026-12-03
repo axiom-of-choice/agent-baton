@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import YAML from "yaml";
 import { loadLanes } from "../commands/lanes.js";
+import { editYaml } from "../manifest/edit.js";
 import type { Runner } from "../shim/runner.js";
 
 export const LABEL = "app.laneswap.sessions-sync";
@@ -81,16 +81,6 @@ const readPlist = (home: string): string | undefined => {
 // Same pattern as sessions.autoSync in src/manifest/schema.ts.
 const EVERY_RE = /^[1-9][0-9]*m$/;
 
-// Writes in place with writeFileSync: the config is usually a symlink into another folder, and a rename would replace the link.
-function editConfig(file: string, edit: (doc: YAML.Document) => boolean): boolean {
-  const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
-  const firstError = doc.errors[0];
-  if (firstError) throw new Error(firstError.message);
-  if (!edit(doc)) return false;
-  fs.writeFileSync(file, doc.toString());
-  return true;
-}
-
 const minutesOf = (autoSync: string): number => Number.parseInt(autoSync, 10);
 
 // Printed by `laneswap sync` when sessions.autoSync is set but the LaunchAgent is missing or on another interval.
@@ -130,7 +120,7 @@ export async function runAutoSync(req: AutoSyncRequest): Promise<AutoSyncResult>
     // A missing or unreadable config has no key to remove.
     let removedKey = false;
     try {
-      removedKey = editConfig(req.configPath, (doc) => doc.deleteIn(["sessions", "autoSync"]));
+      removedKey = editYaml(req.configPath, (doc) => doc.deleteIn(["sessions", "autoSync"]));
     } catch {
       removedKey = false;
     }
@@ -155,7 +145,7 @@ export async function runAutoSync(req: AutoSyncRequest): Promise<AutoSyncResult>
     const every = req.every;
     const original = fs.readFileSync(req.configPath, "utf8");
     try {
-      editConfig(req.configPath, (doc) => {
+      editYaml(req.configPath, (doc) => {
         doc.setIn(["sessions", "autoSync"], every);
         return true;
       });
