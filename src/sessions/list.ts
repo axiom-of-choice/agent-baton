@@ -168,11 +168,14 @@ export function listSessions(o: {
   }
   const ts = (l: Listed): number => Date.parse(l.lastTimestamp ?? "") || 0;
   // Claude copies the whole transcript into the slug of every worktree a session enters, so one
-  // id can have several separate files. Only the one written last is the session to resume.
+  // id can have several separate files. A copy outside a subagent worktree beats one inside it
+  // (those are filtered out later and would hide the session); otherwise the one written last wins.
   const newest = new Map<string, Listed>();
   for (const l of out) {
     const cur = newest.get(l.sessionId);
-    if (cur === undefined || ts(l) > ts(cur)) newest.set(l.sessionId, l);
+    if (cur === undefined || (inWorktree(cur) && !inWorktree(l)) || (inWorktree(cur) === inWorktree(l) && ts(l) > ts(cur))) {
+      newest.set(l.sessionId, l);
+    }
   }
   return [...newest.values()].sort((a, b) => ts(b) - ts(a));
 }

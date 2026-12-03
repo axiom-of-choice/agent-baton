@@ -125,6 +125,21 @@ describe("listSessions", () => {
     expect(out[0]?.lastCwd).toBe(wt);
   });
 
+  it.each([
+    ["older", "2026-11-26T01:00:00Z", "2026-12-02T21:00:00Z"],
+    ["equal", "2026-12-02T21:00:00Z", "2026-12-02T21:00:00Z"],
+  ])("prefers the copy outside a subagent worktree when it is %s", (_name, repoTs, agentTs) => {
+    const root = path.join(tmp, "projects");
+    const repo = path.join(tmp, "repo");
+    const agent = path.join(repo, ".claude", "worktrees", "agent-abc");
+    session(root, projectDirName(agent), "s1", { ts: agentTs, cwd: agent });
+    session(root, projectDirName(repo), "s1", { ts: repoTs, cwd: repo });
+    const out = listSessions({ ...base, roots: [root] });
+    expect(out).toHaveLength(1);
+    expect(out[0]?.lastCwd).toBe(repo);
+    expect(inWorktree(out[0]!)).toBe(false);
+  });
+
   it("lets a recorded launch win over the owner", () => {
     const root = path.join(tmp, "projects");
     session(root, "-a", "s1", { owner: "uuid-bravo", ts: "2026-11-20T10:00:00Z" });
