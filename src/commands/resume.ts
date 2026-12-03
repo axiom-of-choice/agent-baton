@@ -5,6 +5,7 @@ import { renderMerged } from "../handoff/render.js";
 import { projectDirName } from "../handoff/transcripts.js";
 import { inWorktree, type Listed } from "../sessions/list.js";
 import type { Runner } from "../shim/runner.js";
+import { withSpinner } from "../spinner.js";
 import { realIsTTY } from "../terminal.js";
 import { deviceName } from "../device.js";
 import { loadLanes } from "./lanes.js";
@@ -100,7 +101,11 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
   if (!loaded.ok) return err(loaded.kind === "lanes-missing" ? 'run "laneswap sync" first' : `${loaded.path}: ${loaded.detail}`);
 
   try {
-    let all = (await collectListed(req, loaded.config, loaded.lanes, loaded.stateDir)).filter((l) => !inWorktree(l));
+    const spinnerOn = Boolean((req.isTTY ?? realIsTTY()) && stderr.isTTY);
+    const spin = { stream: stderr, enabled: spinnerOn };
+    let all = (
+      await withSpinner("loading sessions", (s) => collectListed(req, loaded.config, loaded.lanes, loaded.stateDir, s), spin)
+    ).filter((l) => !inWorktree(l));
     if (req.text) all = all.filter((l) => matches(l, req.text!));
     if (all.length === 0) return err("no sessions found");
     // Stable sort: sessions from the current folder first, each group keeps its newest-first order.
@@ -118,7 +123,7 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
           runSessions({ sub: "sync", sessionId: id, home: req.home, env: req.env, configPath: req.configPath, makeRunner: req.makeRunner, makeStore: req.makeStore, isAlive: req.isAlive, now: req.now }));
       let failure: string | undefined;
       try {
-        const out = await sync(chosen.sessionId);
+        const out = await withSpinner(`syncing session ${chosen.sessionId.slice(0, 8)}`, () => sync(chosen.sessionId), spin);
         if (out.exitCode !== 0) failure = out.lines.join("; ");
       } catch (e) {
         failure = msg(e);
