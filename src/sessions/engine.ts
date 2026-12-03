@@ -288,7 +288,9 @@ export async function syncRoots(o: {
     let manifestChanged = false;
 
     const local = new Map<string, Local>();
-    const files = roots.flatMap((r) => scan(r.dir).map((within) => ({ r, within })));
+    const files = roots
+      .flatMap((r) => scan(r.dir).map((within) => ({ r, within })))
+      .filter(({ r, within }) => !only || only(`${r.profile}/${within}`));
     let read = 0;
     for (const { r, within } of files) {
       const abs = path.join(r.dir, ...within.split("/"));
