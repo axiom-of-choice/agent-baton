@@ -521,7 +521,7 @@ function addConfigCommand(program: Command, deps: CliDeps): void {
 export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
   const deps = { ...defaultDeps(), ...overrides };
   const program = new Command();
-  program.name("laneswap").description("Per-lane profiles and account failover for Claude Code").version(VERSION);
+  program.name("laneswap").description("Per-folder accounts for Claude Code, Codex and opencode: switch to the next account at the usage limit, warn before it, hand work between agents, and sync sessions between Macs.").version(VERSION);
   program
     .command("device")
     .description("print the device name used to pick per-device folders")

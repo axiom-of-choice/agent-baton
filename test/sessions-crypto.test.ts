@@ -22,10 +22,10 @@ describe("age encryption", () => {
 describe("objectName", () => {
   it("is stable, o/ + 64 hex, and hides the path", async () => {
     const key = await generateKey();
-    const n = objectName(key, ".claude/-Users-x/abc.jsonl");
-    expect(n).toBe(objectName(key, ".claude/-Users-x/abc.jsonl"));
+    const n = objectName(key, ".claude/-Users-x/secret-session.jsonl");
+    expect(n).toBe(objectName(key, ".claude/-Users-x/secret-session.jsonl"));
     expect(n).toMatch(/^o\/[0-9a-f]{64}$/);
-    expect(n).not.toContain("abc");
+    expect(n).not.toContain("secret");
   });
   it("differs per path and per key", async () => {
     const k1 = await generateKey();

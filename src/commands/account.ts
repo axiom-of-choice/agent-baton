@@ -12,8 +12,8 @@ import { type Runner } from "../shim/runner.js";
 import { type AccountUsage, readUsage } from "../usage/shim.js";
 import { percent } from "../usage/warn.js";
 import type { Out } from "./handoff-note.js";
-import { loadLanes } from "./lanes.js";
-import { loadFailure, renderTable } from "./lanes-list.js";
+import { loadFailure, loadLanes } from "./lanes.js";
+import { renderTable } from "./lanes-list.js";
 import { login, type Spawner } from "./login.js";
 import { tilde } from "./sessions.js";
 

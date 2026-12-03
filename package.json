@@ -1,7 +1,7 @@
 {
   "name": "agent-laneswap",
   "version": "0.1.0",
-  "description": "Per-folder Claude Code accounts that pass the session to the next account at its usage limit, warn before it, and hand work to Codex or opencode. Built on agent-shim.",
+  "description": "Per-folder accounts for Claude Code, Codex and opencode: switch to the next account at the usage limit, warn before it, hand work between agents, and sync sessions between Macs. Built on agent-shim.",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { AwsClient } from "aws4fetch";
+import type { Config } from "../manifest/schema.js";
+import { resolvePath } from "../paths.js";
 
 export type Obj = { name: string; etag: string };
 
@@ -165,4 +167,27 @@ export function readCredentials(file: string): { accessKeyId: string; secretAcce
     throw new Error(`${file} must define R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY`);
   }
   return { accessKeyId, secretAccessKey };
+}
+
+type StoreArgs = Omit<Parameters<typeof s3Store>[0], "fetch">;
+
+export type OpenedStore = { ok: true; store: Store } | { ok: false; error: string };
+
+// Reads the credentials file named by the bucket config and builds the store; the key is not read here.
+export function openBucketStore(o: {
+  bucket: NonNullable<NonNullable<Config["sessions"]>["bucket"]>;
+  ctx: { home: string; source: string };
+  makeStore?: (o: StoreArgs) => Store;
+}): OpenedStore {
+  let creds: { accessKeyId: string; secretAccessKey: string };
+  try {
+    creds = readCredentials(resolvePath(o.bucket.credentialsFile, o.ctx));
+  } catch (err) {
+    return { ok: false, error: `cannot read credentials file: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const makeStore = o.makeStore ?? ((a: StoreArgs) => s3Store(a));
+  return {
+    ok: true,
+    store: makeStore({ endpoint: o.bucket.endpoint, bucket: o.bucket.name, region: o.bucket.region, ...creds }),
+  };
 }

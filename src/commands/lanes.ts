@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import type { ResolvedLane } from "../compile/types.js";
 import { type Config, ConfigSchema, RENAMED_KEYS, renamedKeyProblems } from "../manifest/schema.js";
 import { resolvePath } from "../paths.js";
+import type { Out } from "./handoff-note.js";
 
 export type LoadLanesError = {
   ok: false;
@@ -46,4 +47,11 @@ export function loadLanes(configPath: string, home: string): LoadedLanes {
     const kind = code(err) === "ENOENT" ? "lanes-missing" : "lanes-unreadable";
     return { ok: false, kind, path: file, detail: detail(err) };
   }
+}
+
+// Turns a failed loadLanes into the command output.
+export function loadFailure(loaded: LoadLanesError): Out {
+  if (loaded.kind === "config-invalid") return { lines: [`[invalid] ${loaded.path}: ${loaded.detail}`], exitCode: 2 };
+  if (loaded.kind === "lanes-missing") return { lines: ['run "laneswap sync" first'], exitCode: 1 };
+  return { lines: [`cannot read ${loaded.path}: ${loaded.detail}`], exitCode: 1 };
 }
