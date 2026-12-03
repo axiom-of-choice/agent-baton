@@ -57,21 +57,22 @@ function defaultDeps(): CliDeps {
 }
 
 function addApplyCommand(program: Command, name: string, mode: Mode, description: string, deps: CliDeps): void {
-  program
+  const cmd = program
     .command(name)
     .description(description)
-    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
-    .action(async (opts: { config?: string }) => {
-      const home = deps.home;
-      const configPath = resolveConfigPath(opts.config, deps.env, home);
-      const out = await runCommand({ mode, configPath, home });
-      for (const line of out.lines) console.log(line);
-      if (mode === "sync") {
-        const warning = autoSyncWarning({ configPath, home, platform: deps.platform ?? process.platform });
-        if (warning !== undefined) console.log(warning);
-      }
-      process.exitCode = out.exitCode;
-    });
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)");
+  if (mode === "sync") cmd.option("--prune", "also remove laneswap-* agent-shim pools and profiles (and their rules) that no lane produces");
+  cmd.action(async (opts: { config?: string; prune?: boolean }) => {
+    const home = deps.home;
+    const configPath = resolveConfigPath(opts.config, deps.env, home);
+    const out = await runCommand({ mode, configPath, home, prune: opts.prune });
+    for (const line of out.lines) console.log(line);
+    if (mode === "sync") {
+      const warning = autoSyncWarning({ configPath, home, platform: deps.platform ?? process.platform });
+      if (warning !== undefined) console.log(warning);
+    }
+    process.exitCode = out.exitCode;
+  });
 }
 
 // A number is a 1-based account index; anything else is an agent-shim identity name.

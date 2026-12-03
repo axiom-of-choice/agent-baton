@@ -271,3 +271,57 @@ describe("devices and missing folders (T6.5)", () => {
     expect(out.lines.join("\n")).toContain("alpha");
   });
 });
+
+describe("sync --prune", () => {
+  const poolOf = (name: string) => ({ name, identities: ["alpha-main"], preference: "listed", resumeOnLimit: true });
+  const staleScript = (): Record<string, RunResult> => ({
+    ...shimScript(["alpha-main"]),
+    "profile list --json": ok(JSON.stringify([{ name: "laneswap-old" }, { name: "baton-x" }])),
+    "rule list --json": ok(
+      JSON.stringify([
+        { path: "/old/dir", configProfile: "laneswap-old" },
+        { path: "/baton/dir", configProfile: "baton-x" },
+      ]),
+    ),
+    "pool list --json": ok(JSON.stringify([poolOf("laneswap-old"), poolOf("baton-pool"), poolOf("laneswap-alpha")])),
+  });
+  const removals = (calls: string[][]) => calls.filter((c) => c[1] === "remove").map((c) => c.join(" "));
+  const request = (home: string, runner: ReturnType<typeof fakeRunner>, mode: "sync" | "check", prune?: boolean) => ({
+    mode, prune, configPath: path.join(home, "config.yaml"), home, makeRunner: () => runner, device: "d", isTTY: false,
+  });
+
+  it("removes only stale laneswap-* objects: rules, then pool, then profile", async () => {
+    const home = makeHome({ alpha: { identities: ["alpha-main"], dir: "~/alpha" } });
+    const runner = fakeRunner(staleScript());
+    const out = await runCommand(request(home, runner, "sync", true));
+    expect(removals(runner.calls)).toEqual(["rule remove /old/dir --yes", "pool remove laneswap-old --yes", "profile remove laneswap-old --yes"]);
+    expect(out.lines).toContain("[pruned] agent-shim rule remove /old/dir --yes");
+    expect(out.exitCode).toBe(0);
+  });
+
+  it("without --prune lists the stale objects and removes nothing", async () => {
+    const home = makeHome({ alpha: { identities: ["alpha-main"], dir: "~/alpha" } });
+    const runner = fakeRunner(staleScript());
+    const out = await runCommand(request(home, runner, "sync"));
+    expect(removals(runner.calls)).toEqual([]);
+    expect(out.lines).toContain("[stale] pool laneswap-old (run laneswap sync --prune to remove)");
+    expect(out.lines).toContain("[stale] rule /old/dir (run laneswap sync --prune to remove)");
+    expect(out.lines.join("\n")).not.toContain("baton");
+  });
+
+  it("check lists the stale objects and removes nothing", async () => {
+    const home = makeHome({ alpha: { identities: ["alpha-main"], dir: "~/alpha" } });
+    const runner = fakeRunner(staleScript());
+    const out = await runCommand(request(home, runner, "check"));
+    expect(out.lines).toContain("[stale] pool laneswap-old");
+    expect(out.lines).toContain("[stale] profile laneswap-old");
+    expect(removals(runner.calls)).toEqual([]);
+  });
+
+  it("does not prune the pool of a lane whose identity is missing", async () => {
+    const home = makeHome({ alpha: { identities: ["alpha-main"], dir: "~/alpha" } });
+    const runner = fakeRunner({ ...staleScript(), "identity list --json": identities([]) });
+    await runCommand(request(home, runner, "sync", true));
+    expect(removals(runner.calls).join("\n")).not.toContain("laneswap-alpha");
+  });
+});
