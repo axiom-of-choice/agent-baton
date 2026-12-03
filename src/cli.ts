@@ -12,7 +12,8 @@ import { runSessions, type StoreOptions } from "./commands/sessions.js";
 import type { Store } from "./sessions/store.js";
 import { resume } from "./commands/resume.js";
 import { login, type Spawner } from "./commands/login.js";
-import { addAccount } from "./commands/account.js";
+import { addAccount, listAccounts, removeAccount } from "./commands/account.js";
+import { lanesList } from "./commands/lanes-list.js";
 import { runConfig } from "./commands/config.js";
 import { instructions } from "./commands/instructions.js";
 import { type Agent, run, type SpawnFn, which } from "./commands/run.js";
@@ -521,7 +522,7 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
       process.exitCode = out.exitCode;
     });
-  const account = program.command("account").description("add an account to a lane");
+  const account = program.command("account").description("add, list or remove the accounts of a lane");
   account
     .command("add")
     .description("add a new subscription (agent-shim identity) to a lane and sign in to it")
@@ -540,6 +541,44 @@ export function buildProgram(overrides: Partial<CliDeps> = {}): Command {
         makeRunner: deps.makeRunner,
         spawner: deps.spawner,
       });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  account
+    .command("list")
+    .description("list the accounts of every lane, with the stored 5-hour and 7-day usage")
+    .option("--lane <name>", "only this lane")
+    .option("--json", "print the rows as JSON")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .action(async (opts: { lane?: string; json?: boolean; config?: string }) => {
+      const out = await listAccounts({
+        configPath: resolveConfigPath(opts.config, deps.env, deps.home),
+        home: deps.home,
+        lane: opts.lane,
+        json: opts.json === true,
+        makeRunner: deps.makeRunner,
+      });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  account
+    .command("remove")
+    .description("remove an account from a lane's manifest (the agent-shim identity is kept)")
+    .argument("<name>", "subscription name or profile path, as written in the manifest")
+    .requiredOption("--lane <name>", "lane to remove the account from")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .action((name: string, opts: { lane: string; config?: string }) => {
+      const out = removeAccount({ configPath: resolveConfigPath(opts.config, deps.env, deps.home), home: deps.home, name, lane: opts.lane });
+      for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+      process.exitCode = out.exitCode;
+    });
+  program
+    .command("lanes")
+    .description("list the lanes with their agents, accounts, folders on this device and pool")
+    .option("--json", "print the rows as JSON")
+    .option("--config <path>", "config file (default: $LANESWAP_CONFIG or ~/.config/laneswap/config.yaml)")
+    .action((opts: { json?: boolean; config?: string }) => {
+      const out = lanesList({ configPath: resolveConfigPath(opts.config, deps.env, deps.home), home: deps.home, json: opts.json === true });
       for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
       process.exitCode = out.exitCode;
     });
