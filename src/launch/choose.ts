@@ -1,6 +1,8 @@
 import type { ResolvedAccount, ResolvedLane } from "../compile/types.js";
 import type { Runner } from "../shim/runner.js";
 import type { Spend } from "../budget/spend.js";
+import { readUsage } from "../usage/shim.js";
+import { shortUsage } from "../usage/warn.js";
 
 // Never calls the runner: --account if given, else the first account.
 export function pickWithoutProbe(lane: ResolvedLane, accountIndex?: number): { account: ResolvedAccount; note?: string } {
@@ -47,7 +49,7 @@ function profileLabel(a: ProfileAccount, s: Spend): string {
   return label;
 }
 
-function buildOptions(lane: ResolvedLane, spend: (configDir: string) => Spend): AccountOption[] {
+function buildOptions(lane: ResolvedLane, spend: (configDir: string) => Spend, poolLabel?: string): AccountOption[] {
   const options: AccountOption[] = [];
   lane.accounts.forEach((account, i) => {
     if (account.kind !== "profile") return;
@@ -59,17 +61,32 @@ function buildOptions(lane: ResolvedLane, spend: (configDir: string) => Spend): 
   });
   const firstSub = lane.accounts.find((a) => a.kind === "subscription");
   if (lane.pool && firstSub) {
-    options.push({ index: 0, account: firstSub, label: `wait for pool ${lane.pool}` });
+    options.push({ index: 0, account: firstSub, label: poolLabel ?? `wait for pool ${lane.pool}` });
   }
   return options;
+}
+
+// Stored usage of the pool members, never refreshed. A failed read keeps the plain label.
+async function poolLabel(lane: ResolvedLane, runner: Runner, nowMs: number): Promise<string | undefined> {
+  if (!lane.pool) return undefined;
+  try {
+    const byIdentity = new Map((await readUsage(runner, {})).map((u) => [u.identity, u]));
+    const members = lane.accounts.flatMap((a) =>
+      a.kind === "subscription" ? [`${a.identity} ${shortUsage(byIdentity.get(a.identity), nowMs, { resets: true })}`] : [],
+    );
+    return `wait for pool ${lane.pool}: ${members.join("; ")}`;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function decideAccount(
   lane: ResolvedLane,
   runner: Runner,
   spend: (configDir: string) => Spend,
-  opts: { accountIndex?: number; ignoreBudget?: boolean },
+  opts: { accountIndex?: number; ignoreBudget?: boolean; nowMs?: number },
 ): Promise<Decision> {
+  const nowMs = opts.nowMs ?? Date.now();
   const accounts = lane.accounts;
   if (opts.accountIndex !== undefined) {
     const n = opts.accountIndex;
@@ -97,7 +114,7 @@ export async function decideAccount(
     return {
       kind: "ask",
       reason: `${first.configDir} is over its budget: ${blocked}`,
-      options: buildOptions(lane, spend),
+      options: buildOptions(lane, spend, await poolLabel(lane, runner, nowMs)),
     };
   }
 
@@ -109,6 +126,6 @@ export async function decideAccount(
   return {
     kind: "ask",
     reason: line ?? `pool ${pool} has no member with quota`,
-    options: buildOptions(lane, spend),
+    options: buildOptions(lane, spend, await poolLabel(lane, runner, nowMs)),
   };
 }

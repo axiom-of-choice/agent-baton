@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decideAccount } from "../src/launch/choose.js";
+import { shortUsage } from "../src/usage/warn.js";
 import { fakeRunner } from "../src/shim/runner.js";
 import type { ResolvedAccount, ResolvedLane } from "../src/compile/types.js";
 
@@ -108,7 +109,7 @@ describe("decideAccount", () => {
       [1, "over daily budget"],
       [0, undefined],
     ]);
-    expect(r.calls).toEqual([]);
+    expect(r.calls).toEqual([["account", "show", "--json"]]);
   });
 
   it("labels: daily only, and no budget", async () => {
@@ -117,5 +118,51 @@ describe("decideAccount", () => {
     expect(a.kind === "ask" && a.options[0]?.label).toBe("/p/acme  pay per token  today $3.00 of $20.00");
     const b = await decideAccount(mk([sub, prof]), r, spendOf(3, 9), {});
     expect(b.kind === "ask" && b.options[0]?.label).toBe("/p/acme  pay per token  no budget set  today $3.00");
+  });
+
+  describe("pool usage label", () => {
+    const NOW = Date.parse("2026-12-02T15:00:00.000Z");
+    const sub2: ResolvedAccount = { kind: "subscription", identity: "i2" };
+    const entry = (identity: string, fiveHour: { utilization: number; resetsAt?: string }, observedAt: string) => ({
+      account: { name: identity },
+      usage: { identity, providers: { anthropic: { rateLimit: { observedAt, unified: { fiveHour } } } } },
+    });
+    const show = (entries: unknown[]) => ({ code: 0, stdout: JSON.stringify(entries), stderr: "" });
+    const seen = new Date(NOW - 2 * 3_600_000).toISOString();
+    const later = new Date(NOW + 3_600_000).toISOString();
+
+    it("lists each subscription of the lane in order, with until on a future reset", async () => {
+      const r = fakeRunner({
+        [probe]: exhausted,
+        "account show --json": show([entry("i2", { utilization: 1, resetsAt: later }, seen), entry("i1", { utilization: 0.42 }, seen)]),
+      });
+      const d = await decideAccount(mk([sub, prof, sub2]), r, zero, { nowMs: NOW });
+      const label = d.kind === "ask" ? d.options.find((o) => o.index === 0)?.label : undefined;
+      expect(label).toBe(`wait for pool laneswap-acme: i1 ${shortUsage(usageOf("i1"), NOW, { resets: true })}; i2 ${shortUsage(usageOf("i2"), NOW, { resets: true })}`);
+      expect(label).toMatch(/^wait for pool laneswap-acme: i1 5h 42% \(2h ago\); i2 5h 100% until .+ \(2h ago\)$/);
+      expect(r.calls).toContainEqual(["account", "show", "--json"]);
+
+      function usageOf(identity: string) {
+        return {
+          identity,
+          observedAt: seen,
+          fiveHour: identity === "i2" ? { utilization: 1, resetsAt: later } : { utilization: 0.42 },
+        };
+      }
+    });
+
+    it("an identity missing from account show reads no usage data", async () => {
+      const r = fakeRunner({ [probe]: exhausted, "account show --json": show([entry("i1", { utilization: 0.1 }, seen)]) });
+      const d = await decideAccount(mk([sub, sub2]), r, zero, { nowMs: NOW });
+      const label = d.kind === "ask" ? d.options.find((o) => o.index === 0)?.label : undefined;
+      expect(label).toBe("wait for pool laneswap-acme: i1 5h 10% (2h ago); i2 no usage data");
+    });
+
+    it("does not read usage when the pool has quota or an index is given", async () => {
+      const r = fakeRunner({ [probe]: { code: 0, stdout: "", stderr: "" } });
+      await decideAccount(mk([sub, sub2]), r, zero, {});
+      await decideAccount(mk([sub, sub2]), r, zero, { accountIndex: 2 });
+      expect(r.calls.some((c) => c[0] === "account")).toBe(false);
+    });
   });
 });
