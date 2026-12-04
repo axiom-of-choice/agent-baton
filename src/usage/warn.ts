@@ -53,6 +53,23 @@ export function warning(
   return { key, text };
 }
 
+// Picker label: `5h 42%, 7d 18% (2h ago)`. A window whose reset time has passed shows `reset`.
+export function shortUsage(u: AccountUsage | undefined, nowMs: number, o: { resets?: boolean } = {}): string {
+  const prefix: Record<WindowName, string> = { fiveHour: "5h", sevenDay: "7d" };
+  const windows = (["fiveHour", "sevenDay"] as const).flatMap((name) => {
+    const w = u?.[name];
+    return w ? [{ name, w }] : [];
+  });
+  if (windows.length === 0) return "no usage data";
+  const parts = windows.map(({ name, w }) => {
+    if (w.resetsAt && Date.parse(w.resetsAt) <= nowMs) return `${prefix[name]} reset`;
+    const until = o.resets && w.resetsAt ? ` until ${formatReset(name, w.resetsAt)}` : "";
+    return `${prefix[name]} ${percent(w.utilization)}${until}`;
+  });
+  const age = u?.observedAt ? ` (${formatAge(u.observedAt, nowMs)} ago)` : "";
+  return parts.join(", ") + age;
+}
+
 // SessionStart line, or null when there is nothing fresh to show.
 export function usageLine(u: AccountUsage, nowMs: number): string | null {
   if (!isFresh(u, nowMs, USAGE_MAX_AGE_MS)) return null;
