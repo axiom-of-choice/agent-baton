@@ -14,6 +14,8 @@ import { type LaunchRequest, prepareLaunch, run, type SpawnFn } from "./run.js";
 import type { Store } from "../sessions/store.js";
 import { collectListed, runSessions, type SessionsResult, sessionLines, type StoreOptions, tilde } from "./sessions.js";
 import { resolveConfigPath } from "./sync.js";
+import { type AccountUsage, readUsage } from "../usage/shim.js";
+import { shortUsage } from "../usage/warn.js";
 
 export type Prompts = {
   pickSession: (items: { label: string; value: Listed; group: string }[]) => Promise<Listed>;
@@ -52,14 +54,22 @@ export function matches(l: Listed, text: string): boolean {
   return [l.title, l.firstUserText, ...l.cwds].some((f) => f?.toLowerCase().includes(t));
 }
 
+export type AccountUsageInfo = { byIdentity: Map<string, AccountUsage>; nowMs: number };
+
 // Last-used account first, unless the session stopped on a limit: then another one goes first.
-export function accountOptions(names: string[], l: Listed): { label: string; value: string }[] {
+// With `usage`, each label gets the stored 5h/7d usage of the account, in aligned columns.
+export function accountOptions(names: string[], l: Listed, usage?: AccountUsageInfo): { label: string; value: string }[] {
   const last = names.includes(l.account) ? l.account : undefined;
   const others = names.filter((n) => n !== last);
   const items = others.map((n) => ({ label: n, value: n }));
-  if (last === undefined) return items;
-  const lastItem = { label: `${last} (last used)`, value: last };
-  return l.stopped ? [...items, lastItem] : [lastItem, ...items];
+  if (last !== undefined) {
+    const lastItem = { label: `${last} (last used)`, value: last };
+    if (l.stopped) items.push(lastItem);
+    else items.unshift(lastItem);
+  }
+  if (usage === undefined) return items;
+  const width = Math.max(...items.map((i) => i.label.length));
+  return items.map((i) => ({ ...i, label: `${i.label.padEnd(width)}  ${shortUsage(usage.byIdentity.get(i.value), usage.nowMs)}` }));
 }
 
 // Claude looks for a session in the folder named after the cwd, and ignores symlinked transcripts,
@@ -148,7 +158,14 @@ export async function resume(req: ResumeRequest, stderr = process.stderr): Promi
     let account = req.account;
     if (account === undefined) {
       const names = [...(await identityDirectories(req, loaded.config.agentShimBin)).keys()];
-      account = await prompts.pickAccount(accountOptions(names, chosen));
+      let usage: AccountUsageInfo | undefined;
+      try {
+        const rows = await readUsage(req.makeRunner(loaded.config.agentShimBin), {});
+        usage = { byIdentity: new Map(rows.map((u) => [u.identity, u])), nowMs: (req.now?.() ?? new Date()).getTime() };
+      } catch {
+        // The picker works without usage numbers.
+      }
+      account = await prompts.pickAccount(accountOptions(names, chosen, usage));
     }
 
     let folder = chosen.folder;

@@ -154,6 +154,36 @@ describe("resume", () => {
     expect(items[0]).toEqual({ label: "bravo (last used)", value: "bravo" });
   });
 
+  it("shows the stored usage in the account labels", async () => {
+    session(ID, proj);
+    const p = prompts();
+    const account = {
+      account: { name: "alpha" },
+      usage: { identity: "alpha", providers: { anthropic: { rateLimit: { unified: { fiveHour: { utilization: 0.42 } } } } } },
+    };
+    const runner = () =>
+      fakeRunner({
+        "identity list --json": { code: 0, stdout: list.replaceAll("HOME", home), stderr: "" },
+        "account show --json": { code: 0, stdout: JSON.stringify([account]), stderr: "" },
+      });
+    expect(await resume(req({ prompts: p, makeRunner: runner }), quiet)).toBe(0);
+    const labels = p.pickAccount.mock.calls[0]![0].map((i: { label: string }) => i.label);
+    expect(labels[1]).toMatch(/^alpha +5h 42%$/);
+    expect(labels[0]).toMatch(/^bravo \(last used\) +no usage data$/);
+  });
+
+  it("keeps today's labels and the exit code when the usage cannot be read", async () => {
+    session(ID, proj);
+    const p = prompts();
+    const runner = () =>
+      fakeRunner({
+        "identity list --json": { code: 0, stdout: list.replaceAll("HOME", home), stderr: "" },
+        "account show --json": { code: 1, stdout: "", stderr: "boom" },
+      });
+    expect(await resume(req({ prompts: p, makeRunner: runner }), quiet)).toBe(0);
+    expect(p.pickAccount.mock.calls[0]![0].map((i: { label: string }) => i.label)).toEqual(["bravo (last used)", "alpha"]);
+  });
+
   it("skips the account prompt with --account", async () => {
     session(ID, proj);
     const p = prompts();
@@ -412,6 +442,16 @@ describe("accountOptions", () => {
   });
   it("no marker when the account is not an identity", () => {
     expect(accountOptions(["alpha"], l({ account: "abcdef12" })).map((i) => i.label)).toEqual(["alpha"]);
+  });
+  it("aligns the usage of each account, and says so when an account has none", () => {
+    const nowMs = Date.parse("2026-12-02T15:00:00.000Z");
+    const byIdentity = new Map([
+      ["alpha", { identity: "alpha", fiveHour: { utilization: 0.42 }, sevenDay: { utilization: 0.18 }, observedAt: new Date(nowMs - 2 * 3_600_000).toISOString() }],
+    ]);
+    expect(accountOptions(["alpha", "bravo"], l({}), { byIdentity, nowMs })).toEqual([
+      { label: "bravo (last used)  no usage data", value: "bravo" },
+      { label: "alpha              5h 42%, 7d 18% (2h ago)", value: "alpha" },
+    ]);
   });
 });
 
