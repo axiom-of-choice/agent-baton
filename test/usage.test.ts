@@ -8,7 +8,7 @@ import { type HookIo, handoffRead } from "../src/handoff/hooks.js";
 import { ConfigSchema } from "../src/manifest/schema.js";
 import { fakeRunner, type Runner } from "../src/shim/runner.js";
 import { type AccountUsage, parseAccountShow, readUsage } from "../src/usage/shim.js";
-import { formatReset, shortUsage, warning } from "../src/usage/warn.js";
+import { current, formatReset, shortUsage, usageLine, warning } from "../src/usage/warn.js";
 
 const NOW = Date.parse("2026-12-02T15:00:00.000Z");
 const HOUR = 3_600_000;
@@ -87,6 +87,30 @@ describe("readUsage", () => {
   });
 });
 
+describe("current", () => {
+  it("zeroes a window whose reset time has passed and keeps a future one", () => {
+    const u: AccountUsage = {
+      identity: "a",
+      observedAt: observed(HOUR),
+      fiveHour: { utilization: 0.95, resetsAt: observed(60_000) },
+      sevenDay: { utilization: 0.4, resetsAt: observed(-HOUR) },
+    };
+    expect(current(u, NOW)).toEqual({
+      identity: "a",
+      observedAt: observed(HOUR),
+      fiveHour: { utilization: 0 },
+      sevenDay: { utilization: 0.4, resetsAt: observed(-HOUR) },
+    });
+  });
+});
+
+describe("usageLine", () => {
+  it("shows 0% for a window whose reset time has passed", () => {
+    const u: AccountUsage = { identity: "a", observedAt: observed(60_000), fiveHour: { utilization: 0.95, resetsAt: observed(1_000) } };
+    expect(usageLine(u, NOW)).toBe("laneswap: account a: 5h 0%.");
+  });
+});
+
 describe("warning", () => {
   const base = { warnAt: 0.8, nowMs: NOW, maxAgeMs: SIX_HOURS, warned: new Set<string>() };
   const acct = (five: number, seven: number, msAgo = 60_000): AccountUsage => ({
@@ -133,6 +157,11 @@ describe("warning", () => {
     expect(warning(acct(0.95, 0.1), { ...base, warned })).toBeNull();
   });
 
+  it("does not warn for a window whose reset time has passed", () => {
+    const u: AccountUsage = { identity: "a", observedAt: observed(60_000), fiveHour: { utilization: 0.95, resetsAt: observed(1_000) } };
+    expect(warning(u, base)).toBeNull();
+  });
+
   it("omits the reset when resetsAt is missing", () => {
     const w = warning({ identity: "a", observedAt: observed(0), fiveHour: { utilization: 0.9 } }, base);
     expect(w?.key).toBe("a:fiveHour:");
@@ -174,13 +203,13 @@ describe("shortUsage", () => {
     expect(shortUsage({ identity: "a", sevenDay: { utilization: 0.5 } }, NOW)).toBe("7d 50%");
   });
 
-  it("shows reset for a window whose reset time has passed", () => {
+  it("shows 0% for a window whose reset time has passed", () => {
     const u: AccountUsage = {
       identity: "a",
       fiveHour: { utilization: 0.95, resetsAt: observed(60_000) },
       sevenDay: { utilization: 0.3 },
     };
-    expect(shortUsage(u, NOW)).toBe("5h reset, 7d 30%");
+    expect(shortUsage(u, NOW)).toBe("5h 0%, 7d 30%");
   });
 
   it("adds the reset time with the resets option", () => {
@@ -287,6 +316,16 @@ describe("laneswap usage and the hooks", () => {
       expect(rows[3]).toEqual(["acme", "gamma-none", "-", "-", "-", "-", "never"]);
       expect(rows[4]).toEqual(["acme", join(root, "cfgA"), "-", "-", "-", "-", "profile"]);
       expect(process.exitCode).toBe(0);
+    });
+
+    it("shows 0% and no reset time for a window that has already reset", async () => {
+      const passed = entry("alpha-main", {
+        observedAt: observed(60_000),
+        fiveHour: { utilization: 0.24, resetsAt: observed(1_000) },
+        sevenDay: { utilization: 0.41, resetsAt: "2026-12-05T09:00:00.000Z" },
+      });
+      await usage(fakeRunner({ "account show --json": ok(JSON.stringify([passed])) }));
+      expect(logs[1]!.trim().split(/\s{2,}/)).toEqual(["acme", "alpha-main", "0%", "-", "41%", "Sat 09:00", "1m"]);
     });
 
     it("shows hours for data between one hour and a day old", async () => {

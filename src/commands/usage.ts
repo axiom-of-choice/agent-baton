@@ -3,7 +3,7 @@ import path from "node:path";
 import { currentIdentity, type HookIo } from "../handoff/hooks.js";
 import { codexUsage } from "../usage/codex.js";
 import { type AccountUsage, readUsage } from "../usage/shim.js";
-import { formatAge, formatReset, percent, USAGE_MAX_AGE_MS, warning } from "../usage/warn.js";
+import { current, formatAge, formatReset, percent, USAGE_MAX_AGE_MS, warning } from "../usage/warn.js";
 import type { Runner } from "../shim/runner.js";
 import type { Out } from "./handoff-note.js";
 import { loadFailure, loadLanes } from "./lanes.js";
@@ -36,9 +36,10 @@ const msg = (err: unknown): string => (err instanceof Error ? err.message : Stri
 
 const NO_DATA = { fiveHour: "-", fiveHourReset: "-", sevenDay: "-", sevenDayReset: "-" };
 
-function identityRow(lane: string, identity: string, u: AccountUsage | undefined, nowMs: number): UsageRow {
+function identityRow(lane: string, identity: string, stored: AccountUsage | undefined, nowMs: number): UsageRow {
   const base = { lane, account: identity, ...NO_DATA };
-  if (!u) return { ...base, seen: "never" };
+  if (!stored) return { ...base, seen: "never" };
+  const u = current(stored, nowMs);
   return {
     ...base,
     fiveHour: u.fiveHour ? percent(u.fiveHour.utilization) : "-",
