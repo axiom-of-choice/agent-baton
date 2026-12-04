@@ -8,7 +8,7 @@ import { type HookIo, handoffRead } from "../src/handoff/hooks.js";
 import { ConfigSchema } from "../src/manifest/schema.js";
 import { fakeRunner, type Runner } from "../src/shim/runner.js";
 import { type AccountUsage, parseAccountShow, readUsage } from "../src/usage/shim.js";
-import { warning } from "../src/usage/warn.js";
+import { formatReset, shortUsage, warning } from "../src/usage/warn.js";
 
 const NOW = Date.parse("2026-12-02T15:00:00.000Z");
 const HOUR = 3_600_000;
@@ -151,6 +151,42 @@ describe("usageWarnAt", () => {
     expect(cfg({ usageWarnAt: 1 }).usageWarnAt).toBe(1);
     expect(() => cfg({ usageWarnAt: 0 })).toThrow();
     expect(() => cfg({ usageWarnAt: 1.1 })).toThrow();
+  });
+});
+
+describe("shortUsage", () => {
+  it("says no usage data when there is no entry or no window", () => {
+    expect(shortUsage(undefined, NOW)).toBe("no usage data");
+    expect(shortUsage({ identity: "a" }, NOW)).toBe("no usage data");
+  });
+
+  it("shows both windows and the age of the data", () => {
+    const u: AccountUsage = {
+      identity: "a",
+      observedAt: observed(2 * HOUR),
+      fiveHour: { utilization: 0.42, resetsAt: "2026-12-02T18:30:00.000Z" },
+      sevenDay: { utilization: 0.18, resetsAt: "2026-12-05T09:00:00.000Z" },
+    };
+    expect(shortUsage(u, NOW)).toBe("5h 42%, 7d 18% (2h ago)");
+  });
+
+  it("omits the age when observedAt is missing", () => {
+    expect(shortUsage({ identity: "a", sevenDay: { utilization: 0.5 } }, NOW)).toBe("7d 50%");
+  });
+
+  it("shows reset for a window whose reset time has passed", () => {
+    const u: AccountUsage = {
+      identity: "a",
+      fiveHour: { utilization: 0.95, resetsAt: observed(60_000) },
+      sevenDay: { utilization: 0.3 },
+    };
+    expect(shortUsage(u, NOW)).toBe("5h reset, 7d 30%");
+  });
+
+  it("adds the reset time with the resets option", () => {
+    const resetsAt = observed(-HOUR);
+    const u: AccountUsage = { identity: "a", fiveHour: { utilization: 1, resetsAt } };
+    expect(shortUsage(u, NOW, { resets: true })).toBe(`5h 100% until ${formatReset("fiveHour", resetsAt)}`);
   });
 });
 
