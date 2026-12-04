@@ -29,13 +29,23 @@ export function formatAge(iso: string, nowMs: number): string {
 export const isFresh = (u: AccountUsage, nowMs: number, maxAgeMs: number): boolean =>
   u.observedAt !== undefined && nowMs - Date.parse(u.observedAt) < maxAgeMs;
 
+// A reset time in the past means that window started again from zero.
+export function current(u: AccountUsage, nowMs: number): AccountUsage {
+  const fresh = (w: WindowUsage | undefined): WindowUsage | undefined =>
+    w?.resetsAt !== undefined && Date.parse(w.resetsAt) <= nowMs ? { utilization: 0 } : w;
+  const fiveHour = fresh(u.fiveHour);
+  const sevenDay = fresh(u.sevenDay);
+  return { ...u, ...(fiveHour && { fiveHour }), ...(sevenDay && { sevenDay }) };
+}
+
 export type Warning = { key: string; text: string };
 
 export function warning(
-  u: AccountUsage,
+  stored: AccountUsage,
   o: { warnAt: number; nowMs: number; maxAgeMs: number; warned: Set<string> },
 ): Warning | null {
-  if (!isFresh(u, o.nowMs, o.maxAgeMs)) return null;
+  if (!isFresh(stored, o.nowMs, o.maxAgeMs)) return null;
+  const u = current(stored, o.nowMs);
   let best: { name: WindowName; w: WindowUsage } | undefined;
   for (const name of ["fiveHour", "sevenDay"] as const) {
     const w = u[name];
@@ -53,8 +63,9 @@ export function warning(
   return { key, text };
 }
 
-// Picker label: `5h 42%, 7d 18% (2h ago)`. A window whose reset time has passed shows `reset`.
-export function shortUsage(u: AccountUsage | undefined, nowMs: number, o: { resets?: boolean } = {}): string {
+// Picker label: `5h 42%, 7d 18% (2h ago)`. A window whose reset time has passed shows 0%.
+export function shortUsage(stored: AccountUsage | undefined, nowMs: number, o: { resets?: boolean } = {}): string {
+  const u = stored && current(stored, nowMs);
   const prefix: Record<WindowName, string> = { fiveHour: "5h", sevenDay: "7d" };
   const windows = (["fiveHour", "sevenDay"] as const).flatMap((name) => {
     const w = u?.[name];
@@ -62,7 +73,6 @@ export function shortUsage(u: AccountUsage | undefined, nowMs: number, o: { rese
   });
   if (windows.length === 0) return "no usage data";
   const parts = windows.map(({ name, w }) => {
-    if (w.resetsAt && Date.parse(w.resetsAt) <= nowMs) return `${prefix[name]} reset`;
     const until = o.resets && w.resetsAt ? ` until ${formatReset(name, w.resetsAt)}` : "";
     return `${prefix[name]} ${percent(w.utilization)}${until}`;
   });
@@ -71,8 +81,9 @@ export function shortUsage(u: AccountUsage | undefined, nowMs: number, o: { rese
 }
 
 // SessionStart line, or null when there is nothing fresh to show.
-export function usageLine(u: AccountUsage, nowMs: number): string | null {
-  if (!isFresh(u, nowMs, USAGE_MAX_AGE_MS)) return null;
+export function usageLine(stored: AccountUsage, nowMs: number): string | null {
+  if (!isFresh(stored, nowMs, USAGE_MAX_AGE_MS)) return null;
+  const u = current(stored, nowMs);
   const parts = [
     ...(u.fiveHour ? [`5h ${percent(u.fiveHour.utilization)}`] : []),
     ...(u.sevenDay ? [`7d ${percent(u.sevenDay.utilization)}`] : []),
